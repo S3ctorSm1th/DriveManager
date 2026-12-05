@@ -68,6 +68,7 @@ Settings load_settings(const char *path) noexcept {
         else if (!strcmp(key, "sort")) small(value, 2, settings.sort_mode);
         else if (!strcmp(key, "grid")) flag(value, settings.grid);
         else if (!strcmp(key, "ftp")) flag(value, settings.ftp);
+        else if (!strcmp(key, "web")) flag(value, settings.web);
         else if (!strcmp(key, "logging")) flag(value, settings.logging);
     }
     return settings;
@@ -76,8 +77,8 @@ Settings load_settings(const char *path) noexcept {
 bool save_settings(const char *path, const Settings &s) noexcept {
     char text[256];
     const int length = snprintf(text, sizeof(text),
-        "# DriveManager settings\nverify=%d\nreserve=%u\nsort=%u\ngrid=%d\nftp=%d\nlogging=%d\n",
-        s.verify, s.reserve_index, s.sort_mode, s.grid, s.ftp, s.logging);
+        "# DriveManager settings\nverify=%d\nreserve=%u\nsort=%u\ngrid=%d\nftp=%d\nweb=%d\nlogging=%d\n",
+        s.verify, s.reserve_index, s.sort_mode, s.grid, s.ftp, s.web, s.logging);
     char temporary[600];
     snprintf(temporary, sizeof(temporary), "%s.new", path);
     const int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);

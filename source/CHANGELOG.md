@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 · features, part 3
+
+- **Apps tab.** Lists installed PS5 and PS4 apps from `/user/app` with name, title ID, version and installed size.
+- **Save backup and restore.** Cross copies a title's save folders for every user to `DriveManager/saves` on the first USB drive (or `/download0/DriveManager/saves`). Square restores the latest backup after a confirmation. Backups are plain copies: they restore on the same console and account.
+- **Uninstall.** Triangle removes an app through the system installer after a confirmation. Save data is kept.
+- **Phone upload page.** Settings → Phone upload page serves a page on port 8090. Payloads sent from a phone or PC browser appear on the Payloads tab at once; packages land in `/download0/DriveManager/packages`, ready to install from Files.
+
 ## 0.2.0 · features, part 2
 
 - **Payloads tab.** A catalogue of 26 well-known PS5 payload projects (loaders, homebrew enablers, network servers, developer tools and payload mirrors), each with its GitHub releases page, a short description and whether a copy is already on one of your drives.

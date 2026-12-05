@@ -17,4 +17,7 @@ struct PackageMeta {
 };
 // Fills meta and, when icon is given, decodes icon0.png. Returns false for non-packages.
 bool read_package(const char *path, PackageMeta &meta, Image *icon = nullptr) noexcept;
+// The same field readers, for param.json text and param.sfo bytes found outside a package.
+void parse_param_json(const char *text, PackageMeta &meta) noexcept;
+void parse_param_sfo(const unsigned char *data, std::uint32_t size, PackageMeta &meta) noexcept;
 }

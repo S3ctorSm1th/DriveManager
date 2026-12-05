@@ -64,9 +64,8 @@ int main(int argc, char **argv) {
     write_file(root + "/usb/payloads/kstuff-ng.elf", "k");
     write_file(root + "/usb/payloads/readme.txt", "no");
     write_file(root + "/usb/etaHEN-2.5B.bin", "e");
-    const char *roots[] = {(root + "/usb").c_str()};
-    std::string usb = root + "/usb";
-    roots[0] = usb.c_str();
+    const std::string usb = root + "/usb";
+    const char *roots[] = {usb.c_str()};
     LocalPayload found[16];
     const unsigned count = find_payloads(roots, 1, found, 16);
     assert(count == 3);

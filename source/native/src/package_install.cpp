@@ -28,6 +28,7 @@ struct Playgo { alignas(8) char data[0x2700]; };
 static_assert(sizeof(Metadata)==0x38 && sizeof(PackageInfo)==56);
 extern "C" int sceAppInstUtilInitialize();
 extern "C" int sceAppInstUtilInstallByPackage(const Metadata *, PackageInfo *, Playgo *);
+extern "C" int sceAppInstUtilAppUnInstall(const char *title_id);
 
 struct Source { char path[drive::path_size]; struct stat original; };
 Source sources[20]{};
@@ -206,5 +207,15 @@ int submit_package(const char *path,const char *title) {
         pthread_mutex_unlock(&lock);
     }
     return result;
+}
+
+// Removes an installed app through the system installer. Save data is left alone.
+int uninstall_app(const char *title_id) {
+    if (!initialized) {
+        int result=sceAppInstUtilInitialize();
+        if (result) return result;
+        initialized=true;
+    }
+    return sceAppInstUtilAppUnInstall(title_id);
 }
 #endif

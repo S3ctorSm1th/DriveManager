@@ -4,7 +4,7 @@
 
 | Capability | Native built | Desktop preview and evidence |
 | --- | --- | --- |
-| Controller-first sections | Six L1/R1 tabs plus Settings | Native screens rendered on the host with scripted controller input. Desktop preview keeps its seven sections. Physical controller pending. |
+| Controller-first sections | Seven L1/R1 tabs plus Settings | Native screens rendered on the host with scripted controller input. Desktop preview keeps its seven sections. Physical controller pending. |
 | Mounted storage detection and actual capacity | Path probes and 64-bit `statfs` | Sample drives clearly labeled. Browser local paths expose files and byte counts. |
 | FAT32, exFAT, NTFS, 8 TB, GPT, MBR | OS-mounted paths only | Research documented. Specific disk formats and partition access pending on console. |
 | Multi-drive browsing | Exposed USB mount paths, application resources and private data | Fixture folder navigation tested. |
@@ -28,6 +28,9 @@
 | 1080p/4K | 1080p target compiled. Native 4K pending. | Browser layout checked at 390×844, 1920×1080 and 3840×2160. |
 | Payload manager | Payloads tab: 26 built-in projects, repos you add (`repos.txt`), payload files found on USB drives and in `/download0/DriveManager/payloads`, sent to a loader on port 9021, 9027 or 9020 | Host tests cover repo parsing, finding payloads, catalogue matching and sending to a fake loader. Downloads from GitHub need HTTPS, which this build does not have. |
 | FTP server | Port 2121, passive mode, any login, read-only on NTFS; toggle in Settings | Host test with Python's ftplib: list, download, resume, upload, rename, delete, folders, path escapes. |
+| Installed apps | Apps tab: name, ID, version, size; uninstall through the system installer | Host test with a fixture `/user/app` and `/user/appmeta`. Uninstall untested on hardware. |
+| Save backup and restore | Copies `savedata_prospero` and `savedata` folders per user; latest backup per title | Host tests cover backup, replacing a backup, restore and missing saves. Untested on hardware. |
+| Phone upload page | Port 8090, payloads and packages, file name checks | Host test uploads, lists and rejects unsafe names. |
 | Network use | Loopback only for installs and payloads. FTP listens on the local network only when turned on. | Embedded browser resources and zero network requests in tests. |
 | Native development artifact | Built and inspected | Native ELF and development title folder included. |
 | Installable PKG | `scripts/build-pkg.sh` packs the title with MkPFS.CSharp | Untested on hardware. The folder route through ShadowMountPlus is the tested one. |

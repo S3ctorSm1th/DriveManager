@@ -94,10 +94,10 @@ int main() {
 
     // Settings round-trip, defaults for missing and malformed values.
     Settings settings{};
-    settings.verify = true; settings.reserve_index = 3; settings.sort_mode = 1; settings.grid = false; settings.ftp = true;
+    settings.verify = true; settings.reserve_index = 3; settings.sort_mode = 1; settings.grid = false; settings.ftp = true; settings.web = true;
     assert(save_settings(fx.at("settings.txt").c_str(), settings));
     auto loaded = load_settings(fx.at("settings.txt").c_str());
-    assert(loaded.verify && loaded.reserve_index == 3 && loaded.sort_mode == 1 && !loaded.grid && loaded.ftp && loaded.logging);
+    assert(loaded.verify && loaded.reserve_index == 3 && loaded.sort_mode == 1 && !loaded.grid && loaded.ftp && loaded.web && loaded.logging);
     std::ofstream(fx.at("bad.txt")) << "reserve=9\nsort=x\nverify=maybe\nnoise\n";
     loaded = load_settings(fx.at("bad.txt").c_str());
     assert(loaded.reserve_index == 0 && loaded.sort_mode == 0 && !loaded.verify);

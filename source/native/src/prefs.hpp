@@ -10,6 +10,7 @@ struct Settings {
     unsigned sort_mode = 0;
     bool grid = true;
     bool ftp = false;
+    bool web = false;
     bool logging = true;
 };
 // Reads key=value lines; unknown keys and bad values keep their defaults.

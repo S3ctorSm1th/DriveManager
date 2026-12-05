@@ -103,6 +103,7 @@ bool controller_ready() noexcept { return true; }
 
 // Package installs on the host only record that they were submitted.
 int submit_package(const char *, const char *) { return 0; }
+int uninstall_app(const char *) { return 0; }
 
 extern "C" {
 std::size_t sceKernelGetDirectMemorySize() { return 0x40000000; }

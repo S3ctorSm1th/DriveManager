@@ -169,4 +169,9 @@ bool read_package(const char *path, PackageMeta &meta, Image *icon) noexcept {
     return true;
 }
 
+void parse_param_json(const char *text, PackageMeta &meta) noexcept { read_json(text, meta); }
+void parse_param_sfo(const unsigned char *data, std::uint32_t size, PackageMeta &meta) noexcept {
+    read_sfo(data, size, meta);
+}
+
 } // namespace drive

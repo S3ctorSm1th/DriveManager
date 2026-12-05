@@ -1,0 +1,21 @@
+# Captures for the Apps tab, save backup and the upload page setting
+80 - a00-start
+30 l1
+30 l1
+60 - a01-apps
+30 down a02-apps-select
+30 cross a03-backup
+30 square a04-restore-dialog
+30 circle
+30 triangle a05-uninstall-dialog
+30 circle
+30 r1
+30 down
+30 down
+30 down
+30 down
+30 down
+30 down
+30 cross a06-upload-on
+30 l1
+30 l1 a07-payloads-upload

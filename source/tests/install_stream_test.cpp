@@ -9,6 +9,7 @@
 static int fixture=-1;
 static std::string install_uri;
 extern "C" int sceAppInstUtilInitialize() { return 0; }
+extern "C" int sceAppInstUtilAppUnInstall(const char *) { return 0; }
 extern "C" int sceAppInstUtilInstallByPackage(const Metadata *meta,PackageInfo *,Playgo *) {
     install_uri=meta->uri;
     return 0;

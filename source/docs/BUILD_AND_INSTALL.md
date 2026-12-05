@@ -57,3 +57,5 @@ The desktop review has zero runtime web dependencies. An HTTP server is optional
 The script always packs the current `native/sce_sys/param.json`, so metadata fixes need no rebuild. It refuses a `contentVersion` starting with `00.` and zero `requiredSystemSoftwareVersion` or `sdkVersion` values. It also removes files the packer generates, so a folder extracted from an earlier package packs cleanly.
 
 Installing the package needs a jailbroken console with fake-package support for its firmware. No package built this way has been installed or launched on hardware yet.
+
+**Firmware 12.xx and 13.xx.** MkPFS.CSharp 2.5.0 documents that fake packages install on 11.61 and later but do not start with kstuff-lite; it gives 11.60 as the limit and expects it to rise with later kstuff releases. Some tools report fake packages starting on 13.60 with newer kstuff builds (kstuff-ng). On 12.70, if the installed app does not open, load the title folder through ShadowMountPlus instead: that route is the one tested upstream on 12.70.

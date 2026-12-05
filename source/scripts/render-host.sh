@@ -59,6 +59,25 @@ for name, size in (("elfldr.elf", 120_000), ("ftpsrv-v0.22.elf", 210_000), ("kst
     (payloads / name).write_bytes(b"\x7fELF" + b"\0" * (size - 4))
 (fixture / "download0" / "DriveManager").mkdir(parents=True)
 (fixture / "download0" / "DriveManager" / "repos.txt").write_text("someone/my-favourite-payload\n")
+apps = [("PPSA01001", "Aster Veil", "01.004.000", 48_200_000_000, False, True),
+        ("PPSA01002", "North Arc", "02.000.000", 31_500_000_000, False, True),
+        ("PPSA01003", "Vesper Tide", "01.000.000", 9_800_000_000, False, False),
+        ("CUSA00104", "Harbor Lights", "01.05", 14_100_000_000, True, True),
+        ("PPSA98847", "DriveManager", "01.000.000", 2_400_000, False, False)]
+for title_id, name, version, size, ps4, save in apps:
+    folder = fixture / "user" / "app" / title_id
+    folder.mkdir(parents=True)
+    with open(folder / "app.pkg", "wb") as handle:
+        handle.truncate(size)
+    meta = fixture / "user" / "appmeta" / title_id
+    meta.mkdir(parents=True)
+    (meta / "param.json").write_text(json.dumps({"titleId": title_id, "contentVersion": version,
+        "localizedParameters": {"defaultLanguage": "en-US", "en-US": {"titleName": name}}}))
+    if save:
+        kind = "savedata" if ps4 else "savedata_prospero"
+        saves = fixture / "user" / "home" / "10000001" / kind / title_id
+        saves.mkdir(parents=True)
+        (saves / "sdimg_save0").write_bytes(b"s" * 4096)
 PY
 
 # SANITIZE=1 builds with AddressSanitizer and UBSan (uses the default c++ toolchain).
@@ -75,6 +94,7 @@ fi
   "$root/native/src/storage.cpp" "$root/native/src/artwork.cpp" "$root/native/src/analyzer.cpp" \
   "$root/native/src/fileio.cpp" "$root/native/src/fileops.cpp" "$root/native/src/package_info.cpp" \
   "$root/native/src/prefs.cpp" "$root/native/src/payloads.cpp" "$root/native/src/ftp.cpp" \
+  "$root/native/src/apps.cpp" "$root/native/src/webupload.cpp" \
   "$build/main.o" "$build/cJSON.o" -lpthread -o "$build/render-host"
 (cd "$build" && ./render-host "$script" "$out")
 python3 -I - "$out" <<'PY'

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "analyzer.hpp"
+#include "apps.hpp"
 #include "artwork.hpp"
 #include "controller.hpp"
 #include "demo_renderer.hpp"
@@ -9,11 +10,13 @@
 #include "payloads.hpp"
 #include "prefs.hpp"
 #include "storage.hpp"
+#include "webupload.hpp"
 #ifdef DM_NATIVE_NTFS
 #include "ntfs.h"
 #endif
 #ifdef DM_PACKAGE_INSTALL
 int submit_package(const char *path,const char *title);
+int uninstall_app(const char *title_id);
 constexpr bool can_install = true;
 #else
 constexpr bool can_install = false;
@@ -49,6 +52,8 @@ constexpr const char *log_file = DM_VOLUME_ROOT "/download0/DriveManager/log.txt
 constexpr const char *repos_file = DM_VOLUME_ROOT "/download0/DriveManager/repos.txt";
 constexpr const char *payload_folder = DM_VOLUME_ROOT "/download0/DriveManager/payloads";
 constexpr unsigned ftp_default_port = 2121;
+constexpr unsigned web_default_port = 8090; // 8080 is left free for websrv.
+constexpr const char *package_folder = DM_VOLUME_ROOT "/download0/DriveManager/packages";
 // elfldr listens on 9021. etaHEN runs its own loader on 9027 and the exploit loader uses 9020.
 constexpr unsigned loader_ports[] = {9021, 9027, 9020};
 constexpr unsigned loader_port_count = sizeof(loader_ports) / sizeof(*loader_ports);
@@ -63,7 +68,7 @@ constexpr const char *volumes[] = {
 };
 constexpr unsigned volume_count = sizeof(volumes) / sizeof(*volumes);
 constexpr unsigned destination_volume = 1; // /download0 holds the copy destination.
-constexpr const char *tab_names[] = {"Home", "Library", "Files", "Queue", "Storage", "Payloads"};
+constexpr const char *tab_names[] = {"Home", "Library", "Files", "Queue", "Storage", "Payloads", "Apps"};
 constexpr unsigned tab_count = sizeof(tab_names) / sizeof(*tab_names);
 constexpr unsigned page_count = tab_count + 1; // The tabs plus Settings.
 constexpr unsigned queue_limit = 20;
@@ -72,9 +77,9 @@ constexpr unsigned columns = 4, cards = 8;  // Library grid.
 constexpr std::uint64_t gigabyte = 1000ULL * 1000 * 1000;
 constexpr unsigned reserve_options[] = {0, 10, 25, 50, 100};
 constexpr unsigned reserve_count = sizeof(reserve_options) / sizeof(*reserve_options);
-constexpr unsigned setting_count = 7;
+constexpr unsigned setting_count = 8;
 
-enum Page { home, library, files, queue_page, storage_page, payloads_page, settings };
+enum Page { home, library, files, queue_page, storage_page, payloads_page, apps_page, settings };
 
 struct Job {
     char path[path_size];
@@ -163,6 +168,16 @@ unsigned loader_port_index = 0;
 bool delete_repo = false;
 bool ftp_enabled = false;
 int ftp_error = 0;
+bool web_enabled = false;
+unsigned web_seen = 0;
+
+// Installed apps, filled by a background thread because sizing big games takes a while.
+constexpr unsigned app_limit = 128;
+InstalledApp installed[app_limit];
+unsigned installed_count = 0;
+bool apps_scanning = false, apps_loaded = false;
+char backup_root[path_size]{};
+enum class AppConfirm { none, restore, uninstall } app_confirm = AppConfirm::none;
 char ftp_address[48]{};
 bool logging = true;
 bool analyzer_running = false;
@@ -783,6 +798,7 @@ void switch_volume(int direction) noexcept {
 }
 
 void refresh_payloads() noexcept;
+void start_apps_scan() noexcept;
 
 void set_page(unsigned target) noexcept {
     // Home and Library show the same titles, so the selection carries between them.
@@ -796,6 +812,7 @@ void set_page(unsigned target) noexcept {
         rebuild_list();
         select_art();
     }
+    if (page == apps_page && !apps_loaded) start_apps_scan();
     if (page == payloads_page) {
         refresh_payloads();
         if (!local_address(ftp_address, sizeof(ftp_address))) ftp_address[0] = '\0';
@@ -845,6 +862,7 @@ void save_preferences() noexcept {
     settings.grid = grid;
     settings.logging = logging;
     settings.ftp = ftp_enabled;
+    settings.web = web_enabled;
     mkdir(destination, 0700);
     if (!save_settings(settings_file, settings)) snprintf(message, sizeof(message), "Settings could not be saved");
 }
@@ -924,6 +942,100 @@ void apply_ftp() noexcept {
         log_line("ftp server stopped");
     }
     if (!local_address(ftp_address, sizeof(ftp_address))) ftp_address[0] = '\0';
+}
+
+void apply_web() noexcept {
+    if (web_enabled) {
+        mkdir(destination, 0700);
+        const int error = web_start(web_default_port, payload_folder, package_folder);
+        if (error) {
+            web_enabled = false;
+            snprintf(message, sizeof(message), "Upload page could not start: %s", error_text(error));
+        }
+        log_line("upload page %s", error ? error_text(error) : "started");
+    } else if (web_running()) {
+        web_stop();
+        log_line("upload page stopped");
+    }
+    if (!local_address(ftp_address, sizeof(ftp_address))) ftp_address[0] = '\0';
+}
+
+// ---------------------------------------------------------------- installed apps
+// Save backups go to the first USB drive when one is connected, so they survive a console reset.
+void pick_backup_root() noexcept {
+    for (unsigned i = 2; i < volume_count; ++i)
+        if (model.accessible[i] && strcmp(volumes[i], "/mnt")) {
+            snprintf(backup_root, sizeof(backup_root), "%s/DriveManager/saves", volumes[i]);
+            return;
+        }
+    snprintf(backup_root, sizeof(backup_root), "%s/saves", destination);
+}
+
+void *apps_thread(void *) {
+    static InstalledApp found[app_limit];
+    const unsigned count = list_apps(DM_VOLUME_ROOT, found, app_limit);
+    pthread_mutex_lock(&mutex);
+    for (unsigned i = 0; i < count; ++i) found[i].has_backup = has_backup(found[i].id, backup_root);
+    memcpy(installed, found, count * sizeof(*found));
+    installed_count = count;
+    apps_scanning = false;
+    apps_loaded = true;
+    if (page == apps_page && cursor >= count) cursor = count ? count - 1 : 0;
+    model.changed = true;
+    pthread_mutex_unlock(&mutex);
+    return nullptr;
+}
+
+void start_apps_scan() noexcept {
+    if (apps_scanning) return;
+    pick_backup_root();
+    apps_scanning = true;
+    pthread_t thread;
+    if (pthread_create(&thread, nullptr, apps_thread, nullptr)) apps_scanning = false;
+    else pthread_detach(thread);
+}
+
+void app_backup() noexcept {
+    if (cursor >= installed_count) return;
+    auto &app = installed[cursor];
+    pick_backup_root();
+    const int error = backup_saves(DM_VOLUME_ROOT, app.id, backup_root);
+    log_line("back up saves %s to %s: %s", app.id, backup_root, error ? error_text(error) : "done");
+    if (error == ENOENT) snprintf(message, sizeof(message), "No save data found for %.40s", app.title);
+    else if (error) snprintf(message, sizeof(message), "Backup failed: %s", error_text(error));
+    else {
+        app.has_backup = true;
+        snprintf(message, sizeof(message), "Saves backed up to %.70s", backup_root + strlen(DM_VOLUME_ROOT));
+    }
+}
+
+void app_restore() noexcept {
+    if (cursor >= installed_count) return;
+    const auto &app = installed[cursor];
+    const int error = restore_saves(DM_VOLUME_ROOT, app.id, backup_root);
+    log_line("restore saves %s from %s: %s", app.id, backup_root, error ? error_text(error) : "done");
+    if (error == ENOENT) snprintf(message, sizeof(message), "No backup for a user on this console");
+    else if (error) snprintf(message, sizeof(message), "Restore failed: %s", error_text(error));
+    else snprintf(message, sizeof(message), "Saves restored for %.60s", app.title);
+}
+
+void app_uninstall() noexcept {
+    if (cursor >= installed_count) return;
+#ifdef DM_PACKAGE_INSTALL
+    const auto app = installed[cursor];
+    const int error = uninstall_app(app.id);
+    log_line("uninstall %s: %d", app.id, error);
+    if (error) {
+        snprintf(message, sizeof(message), "Could not uninstall it (code 0x%08X)", static_cast<unsigned>(error));
+        return;
+    }
+    memmove(installed + cursor, installed + cursor + 1, (installed_count - cursor - 1) * sizeof(*installed));
+    --installed_count;
+    if (cursor >= installed_count && cursor) --cursor;
+    snprintf(message, sizeof(message), "Uninstalled %.60s", app.title);
+#else
+    snprintf(message, sizeof(message), "Uninstall is not in this build");
+#endif
 }
 
 bool enqueue(bool quiet = false) noexcept {
@@ -1080,6 +1192,10 @@ void change_setting(int direction) noexcept {
         apply_ftp();
         if (ftp_error) snprintf(message, sizeof(message), "FTP server could not start: %s", error_text(ftp_error));
         break;
+    case 6:
+        web_enabled = !web_enabled;
+        apply_web();
+        break;
     default: return;
     }
     save_preferences();
@@ -1102,7 +1218,13 @@ bool update() noexcept {
     if (pthread_mutex_trylock(&mutex) != 0) return false;
     const auto pressed = queued_buttons;
     queued_buttons = 0;
-    const bool data_changed = model.changed;
+    // Files sent from the upload page appear on Payloads without pressing anything.
+    const bool uploads = web_received() != web_seen;
+    if (uploads) {
+        web_seen = web_received();
+        if (page == payloads_page) refresh_payloads();
+    }
+    const bool data_changed = model.changed || uploads;
     if (!data_changed && !pressed && pad_ready == pad_was_ready) {
         pthread_mutex_unlock(&mutex);
         return false;
@@ -1151,6 +1273,13 @@ bool update() noexcept {
         } else if (pressed & cross) {
             delete_confirm = false;
             if (const auto *entry = selected_entry()) request_op(Op::remove, entry->name, nullptr);
+        }
+    } else if (app_confirm != AppConfirm::none) {
+        if (pressed & circle) app_confirm = AppConfirm::none;
+        else if (pressed & cross) {
+            if (app_confirm == AppConfirm::restore) app_restore();
+            else app_uninstall();
+            app_confirm = AppConfirm::none;
         }
     } else if (typing != Typing::none) {
         auto n = strlen(typed);
@@ -1249,6 +1378,24 @@ bool update() noexcept {
         if (pressed & cross) analyze_selected();
         if ((pressed & circle) && analyzer_running) model.analysis_cancel = true;
         if (pressed & square) set_page(files);
+    } else if (page == apps_page) {
+        if (pressed & (up | down | l2 | r2))
+            move_cursor(installed_count, pressed & l2 ? -static_cast<int>(rows) : pressed & r2 ? static_cast<int>(rows) :
+                                         pressed & up ? -1 : 1);
+        const bool have = cursor < installed_count;
+        if ((pressed & cross) && have) app_backup();
+        if ((pressed & square) && have) {
+            if (installed[cursor].has_backup) app_confirm = AppConfirm::restore;
+            else snprintf(message, sizeof(message), "No backup yet. Cross makes one.");
+        }
+        if ((pressed & triangle) && have) {
+            if (can_install) app_confirm = AppConfirm::uninstall;
+            else snprintf(message, sizeof(message), "Uninstall is not in this build");
+        }
+        if (pressed & options) {
+            start_apps_scan();
+            snprintf(message, sizeof(message), "Looking for installed apps");
+        }
     } else if (page == payloads_page) {
         if (pressed & (up | down | l2 | r2))
             move_cursor(payload_row_count, pressed & l2 ? -static_cast<int>(rows) : pressed & r2 ? static_cast<int>(rows) :
@@ -1306,8 +1453,8 @@ void draw_header(Canvas &canvas) noexcept {
     }
     key_badge(canvas, x + 6, 39, "R1", bg);
 
-    canvas.circle(1590, 56, 6, pad_was_ready ? green : amber);
-    text(canvas, 1606, 49, pad_was_ready ? "Controller" : "No pad", 2, soft);
+    canvas.circle(1676, 56, 6, pad_was_ready ? green : amber);
+    text(canvas, 1690, 49, "Pad", 2, pad_was_ready ? soft : amber);
     const bool on = page == settings;
     canvas.circle(1798, 56, 27, on ? white : edge);
     canvas.circle(1798, 56, 25, on ? white : surface);
@@ -2307,20 +2454,106 @@ void draw_payloads(Canvas &canvas) noexcept {
     text(canvas, x + w - 192, 690, "Switch port", 2, muted);
 
     // FTP.
-    const bool running = ftp_running();
-    panel(canvas, x, 786, w, 190, 22, running ? green : line, surface);
-    canvas.circle(x + 46, 818, 8, running ? green : slate);
-    text(canvas, x + 66, 810, running ? "FTP server is on" : "FTP server is off", 3, white);
+    const bool running = ftp_running(), web = web_running();
+    panel(canvas, x, 786, w, 190, 22, running || web ? green : line, surface);
+    canvas.circle(x + 46, 818, 8, running || web ? green : slate);
+    text(canvas, x + 66, 810, running ? "FTP server is on" : web ? "Upload page is on" : "FTP and upload page are off",
+         3, white);
     if (running) {
         char where[80];
         snprintf(where, sizeof(where), "ftp://%s:%u", ftp_address[0] ? ftp_address : "<console IP>", ftp_port());
         text(canvas, x + 36, 856, where, 4, green, w - 72);
         text(canvas, x + 36, 912, "Upload payloads to /download0/DriveManager/payloads,", 2, muted, w - 72);
         text(canvas, x + 36, 940, "then press Options here to look again.", 2, muted, w - 72);
+    } else if (web_running()) {
+        char where[80];
+        snprintf(where, sizeof(where), "http://%s:%u", ftp_address[0] ? ftp_address : "<console IP>", web_port());
+        text(canvas, x + 36, 856, where, 4, green, w - 72);
+        text(canvas, x + 36, 912, "Open it in a phone or PC browser on the same network;", 2, muted, w - 72);
+        text(canvas, x + 36, 940, "payloads sent there show up here.", 2, muted, w - 72);
     } else {
-        wrapped(canvas, x + 36, 856, "Turn it on in Settings to copy payloads and packages from a PC or phone "
-                "straight to the console.", 2, muted, w - 72, 30, 3);
+        wrapped(canvas, x + 36, 856, "Turn on the FTP server or the phone upload page in Settings to send payloads "
+                "and packages straight to the console.", 2, muted, w - 72, 30, 3);
     }
+}
+
+// ---------------------------------------------------------------- apps page
+void draw_apps(Canvas &canvas) noexcept {
+    text(canvas, 96, 132, "Apps", 6, white);
+    char summary[120], size[24];
+    std::uint64_t total = 0;
+    unsigned saved = 0;
+    for (unsigned i = 0; i < installed_count; ++i) {
+        total += installed[i].bytes;
+        if (installed[i].has_backup) ++saved;
+    }
+    bytes(total, size, sizeof(size));
+    if (apps_scanning && !apps_loaded) snprintf(summary, sizeof(summary), "Looking for installed apps...");
+    else snprintf(summary, sizeof(summary), "%u installed   %s   %u with a save backup", installed_count, size, saved);
+    text(canvas, 96, 196, summary, 2, muted);
+
+    constexpr unsigned list_x = 96, list_w = 880, top_y = 236, row_h = 60, visible_rows = 12;
+    if (apps_loaded && !installed_count) {
+        panel(canvas, list_x, top_y, list_w, 220, 22, line, surface);
+        text(canvas, list_x + 36, top_y + 40, "No installed apps were found", 3, white);
+        wrapped(canvas, list_x + 36, top_y + 92, "DriveManager reads /user/app, which needs the console's homebrew "
+                "access. Load your homebrew enabler, then press Options to look again.", 2, muted, list_w - 72, 30, 3);
+    }
+    const unsigned first = cursor >= visible_rows ? cursor - visible_rows + 1 : 0;
+    std::uint64_t largest = 1;
+    for (unsigned i = 0; i < installed_count; ++i) if (installed[i].bytes > largest) largest = installed[i].bytes;
+    for (unsigned r = 0; r < visible_rows && first + r < installed_count; ++r) {
+        const unsigned i = first + r, y = top_y + r * row_h;
+        const auto &app = installed[i];
+        const bool on = i == cursor;
+        if (on) panel(canvas, list_x, y, list_w, row_h - 8, 14, light, raised);
+        else if (r % 2 == 0) rounded(canvas, list_x, y, list_w, row_h - 8, 14, surface);
+        const unsigned pw = pill(canvas, list_x + 18, y + 11, app.ps4 ? "PS4" : "PS5", app.ps4 ? amber : blue);
+        text(canvas, list_x + 18 + pw + 18, y + 13, app.title, 3, on ? white : soft, list_w - pw - 300);
+        bytes(app.bytes, size, sizeof(size));
+        text_right(canvas, list_x + list_w - 22, y + 10, size, 2, soft);
+        // Size bar relative to the largest app.
+        bar(canvas, list_x + list_w - 142, y + 34, 120, 6, double(app.bytes) / double(largest), app.ps4 ? amber : blue);
+        if (app.has_backup) canvas.circle(list_x + list_w - 160, y + 26, 6, green);
+    }
+    if (installed_count > visible_rows) {
+        const unsigned track_h = visible_rows * row_h - 8;
+        const unsigned thumb = track_h * visible_rows / installed_count;
+        const unsigned offset = (track_h - thumb) * first / (installed_count - visible_rows);
+        rounded(canvas, list_x + list_w + 10, top_y, 6, track_h, 3, track);
+        rounded(canvas, list_x + list_w + 10, top_y + offset, 6, thumb, 3, slate);
+    }
+
+    constexpr unsigned x = 1010, w = 814;
+    panel(canvas, x, 126, w, 520, 22, line, surface);
+    if (cursor < installed_count) {
+        const auto &app = installed[cursor];
+        char line_text[160];
+        text(canvas, x + 36, 158, app.title, 5, white, w - 72);
+        unsigned px = x + 36;
+        px += pill(canvas, px, 222, app.ps4 ? "PS4" : "PS5", app.ps4 ? amber : blue) + 12;
+        px += pill(canvas, px, 222, app.id, soft) + 12;
+        if (app.version[0]) pill(canvas, px, 222, app.version, soft);
+        bytes(app.bytes, size, sizeof(size));
+        snprintf(line_text, sizeof(line_text), "%s installed", size);
+        text(canvas, x + 36, 282, line_text, 4, white);
+        canvas.circle(x + 46, 362, 7, app.has_save ? green : slate);
+        text(canvas, x + 64, 354, app.has_save ? "Save data on this console" : "No save data found", 2, soft);
+        canvas.circle(x + 46, 398, 7, app.has_backup ? green : slate);
+        snprintf(line_text, sizeof(line_text), app.has_backup ? "Backup in %s" : "No backup in %s",
+                 backup_root + strlen(DM_VOLUME_ROOT));
+        text(canvas, x + 64, 390, line_text, 2, soft, w - 100);
+        wrapped(canvas, x + 36, 450, "Backups are plain copies of the save folders. They restore on this console "
+                "and account; they do not move saves to another console.", 2, muted, w - 72, 28, 3);
+        text(canvas, x + 36, 590, "Close the game before restoring its saves.", 2, amber, w - 72);
+    }
+
+    panel(canvas, x, 666, w, 310, 22, line, surface);
+    text(canvas, x + 36, 692, "Where backups go", 3, white);
+    wrapped(canvas, x + 36, 744, "Backups go to DriveManager/saves on the first connected USB drive, or to "
+            "/download0/DriveManager/saves when there is none. Each title keeps its latest backup; a new one replaces "
+            "it only after it finishes.", 2, muted, w - 72, 30, 5);
+    if (apps_scanning) text(canvas, x + 36, 924, "Refreshing the list...", 2, light);
 }
 
 void draw_settings(Canvas &canvas) noexcept {
@@ -2336,25 +2569,27 @@ void draw_settings(Canvas &canvas) noexcept {
         {"Library view", "Triangle also switches it in Library."},
         {"Save activity log", "Writes installs, copies and file actions to log.txt next to your copies."},
         {"FTP server", "Port 2121. Browse and upload from a PC or phone on the same network."},
+        {"Phone upload page", "Port 8090. Send payloads and packages from any web browser."},
         {"Copy destination", "Copies, settings, the log and uploaded payloads are saved here."},
     };
-    constexpr unsigned x = 560, w = 1264, step = 114, h = 102;
+    constexpr unsigned x = 560, w = 1264, step = 106, h = 94;
     for (unsigned i = 0; i < setting_count; ++i) {
         const unsigned y = 126 + i * step;
         const bool on = i == setting_cursor;
         if (on) focus_ring(canvas, x, y, w, h, 18);
         panel(canvas, x, y, w, h, 18, on ? light : line, on ? raised : surface);
-        text(canvas, x + 32, y + 22, items[i].label, 3, white);
-        text(canvas, x + 32, y + 62, items[i].detail, 2, muted, w - 320);
+        text(canvas, x + 32, y + 18, items[i].label, 3, white);
+        text(canvas, x + 32, y + 58, items[i].detail, 2, muted, w - 320);
         const unsigned right = x + w - 32;
-        if (i == 0 || i == 4 || i == 5) {
-            const bool value_on = i == 0 ? model.verify : i == 4 ? logging : ftp_enabled;
-            rounded(canvas, right - 72, y + 32, 72, 38, 19, value_on ? blue : edge);
-            canvas.circle(value_on ? right - 19 : right - 53, y + 51, 14, white);
-            if (i == 5 && ftp_enabled) {
+        if (i == 0 || i == 4 || i == 5 || i == 6) {
+            const bool value_on = i == 0 ? model.verify : i == 4 ? logging : i == 5 ? ftp_enabled : web_enabled;
+            rounded(canvas, right - 72, y + 28, 72, 38, 19, value_on ? blue : edge);
+            canvas.circle(value_on ? right - 19 : right - 53, y + 47, 14, white);
+            if ((i == 5 && ftp_enabled) || (i == 6 && web_enabled)) {
                 char where[80];
-                snprintf(where, sizeof(where), "ftp://%s:%u", ftp_address[0] ? ftp_address : "<console IP>", ftp_port());
-                text_right(canvas, right - 96, y + 40, where, 2, green);
+                snprintf(where, sizeof(where), "%s://%s:%u", i == 5 ? "ftp" : "http",
+                         ftp_address[0] ? ftp_address : "<console IP>", i == 5 ? ftp_port() : web_port());
+                text_right(canvas, right - 96, y + 36, where, 2, green);
             }
             continue;
         }
@@ -2365,12 +2600,12 @@ void draw_settings(Canvas &canvas) noexcept {
         } else if (i == 2) snprintf(value, sizeof(value), sort_mode ? "Largest first" : "Name");
         else if (i == 3) snprintf(value, sizeof(value), grid ? "Grid" : "List");
         else snprintf(value, sizeof(value), "/download0/DriveManager");
-        if (i == 6) { text_right(canvas, right, y + 40, value, 2, soft); continue; }
+        if (i == 7) { text_right(canvas, right, y + 36, value, 2, soft); continue; }
         const auto vw = text_width(strlen(value), 3);
-        text(canvas, right - vw - 34, y + 38, value, 3, white);
+        text(canvas, right - vw - 34, y + 34, value, 3, white);
         if (on) {
-            text(canvas, right - vw - 64, y + 38, "<", 3, light);
-            text(canvas, right - 15, y + 38, ">", 3, light);
+            text(canvas, right - vw - 64, y + 34, "<", 3, light);
+            text(canvas, right - 15, y + 34, ">", 3, light);
         }
     }
     text(canvas, 96, 320, "Not in this build:", 2, muted);
@@ -2399,6 +2634,19 @@ void draw_dialog(Canvas &canvas) noexcept {
             if (i == menu_cursor) rounded(canvas, x + 36, ry - 8, w - 72, 42, 10, white);
             text(canvas, x + 60, ry + 2, menu_items[i].label, 3, i == menu_cursor ? bg : soft);
         }
+        return;
+    }
+    if (app_confirm != AppConfirm::none && cursor < installed_count) {
+        const auto &app = installed[cursor];
+        const bool restore = app_confirm == AppConfirm::restore;
+        text(canvas, x + 48, y + 44, restore ? "Restore saves?" : "Uninstall this app?", 5, white);
+        text(canvas, x + 48, y + 120, app.title, 3, soft, w - 96);
+        text(canvas, x + 48, y + 180, restore ? "Save files with the same names are replaced by the backup. Close the game first." :
+             "The app is removed from the console. Its save data is kept.", 2, amber, w - 96);
+        text(canvas, x + 48, y + 214, restore ? "Saves only work on the console and account they were made on." :
+             "You can install it again from its package.", 2, muted, w - 96);
+        const unsigned next = button(x + 48, restore ? 260 : 300, Glyph::cross, restore ? "Restore" : "Uninstall", true);
+        button(next, 220, Glyph::circle, "Back", false);
         return;
     }
     if (delete_confirm && delete_repo) {
@@ -2493,6 +2741,7 @@ void draw(Canvas &canvas) noexcept {
     case queue_page: draw_queue(canvas); break;
     case storage_page: draw_storage(canvas); break;
     case payloads_page: draw_payloads(canvas); break;
+    case apps_page: draw_apps(canvas); break;
     default: draw_settings(canvas); break;
     }
     draw_header(canvas);
@@ -2510,9 +2759,12 @@ void draw(Canvas &canvas) noexcept {
                                              face(Glyph::circle, "Stop"), face(Glyph::square, "Open in Files")};
     static constexpr Hint payload_hints[] = {face(Glyph::cross, "Send / remove"), face(Glyph::square, "Port"),
                                              face(Glyph::triangle, "Add repo"), key("Options", "Look again")};
+    static constexpr Hint app_hints[] = {face(Glyph::cross, "Back up saves"), face(Glyph::square, "Restore"),
+                                         face(Glyph::triangle, "Uninstall"), key("Options", "Refresh")};
     static constexpr Hint settings_hints[] = {key("Up Down", "Choose"), face(Glyph::cross, "Change"), key("Left Right", "Adjust")};
     static constexpr Hint dialog_hints[] = {face(Glyph::cross, "Confirm"), face(Glyph::circle, "Back")};
-    const bool dialog = confirm || search || menu || delete_confirm || typing != Typing::none;
+    const bool dialog = confirm || search || menu || delete_confirm || typing != Typing::none ||
+                        app_confirm != AppConfirm::none;
     if (dialog) draw_footer(canvas, dialog_hints, 2);
     else switch (page) {
     case home: draw_footer(canvas, home_hints, 4); break;
@@ -2521,6 +2773,7 @@ void draw(Canvas &canvas) noexcept {
     case queue_page: draw_footer(canvas, queue_hints, 4); break;
     case storage_page: draw_footer(canvas, storage_hints, 4); break;
     case payloads_page: draw_footer(canvas, payload_hints, 4); break;
+    case apps_page: draw_footer(canvas, app_hints, 4); break;
     default: draw_footer(canvas, settings_hints, 3); break;
     }
     draw_message(canvas);
@@ -2545,6 +2798,8 @@ int main() {
     mkdir(payload_folder, 0700);
     ftp_enabled = saved.ftp;
     if (ftp_enabled) apply_ftp();
+    web_enabled = saved.web;
+    if (web_enabled) apply_web();
     request_scan();
     pthread_t thread{};
     worker_ready = pthread_create(&thread, nullptr, worker, nullptr) == 0;

@@ -26,3 +26,7 @@ fi
   -I native/src tests/network_test.cpp native/src/payloads.cpp native/src/ftp.cpp native/src/fileio.cpp \
   -o "$build/network-test"
 "$build/network-test" tests/ftp_test.py
+"${CXX:-c++}" -std=c++20 -O2 -pthread -Wall -Wextra -Wpedantic -Wno-unused-function -Werror "${san[@]}" \
+  -I native/src tests/stage3_test.cpp native/src/apps.cpp native/src/webupload.cpp native/src/package_info.cpp \
+  native/src/artwork.cpp native/src/storage.cpp native/src/fileio.cpp "$build/cJSON.o" -o "$build/stage3-test"
+"$build/stage3-test" tests/upload_test.py
