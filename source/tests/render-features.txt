@@ -1,0 +1,26 @@
+# Captures for the 0.2.0 features
+80 - f01-home
+20 right
+20 right
+20 right
+50 - f02-home-package
+30 r1
+30 r1
+40 - f03-files
+30 down
+30 down
+30 down
+40 - f03b-files-package
+40 triangle f04-actions
+30 circle
+30 r1
+30 r1
+40 - f05-storage-before
+10 cross
+200 - f06-storage-analyzed
+30 r1
+30 r1
+40 down
+40 down
+40 down
+40 down f07-settings

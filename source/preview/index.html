@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>DriveManager PS5 · Desktop Preview</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="rail">
+      <div class="brand"><span class="brand-mark" id="brand-mark"></span><div>DriveManager<span>PS5</span></div></div>
+      <nav aria-label="Main navigation" id="navigation"></nav>
+      <div class="rail-foot"><span class="signal"></span> OFFLINE PREVIEW</div>
+    </aside>
+    <div class="shell">
+      <header class="top"><span id="breadcrumb">Overview</span><button id="settings-preview" class="mode"><span class="signal"></span><span id="mode-label">Sample data</span></button></header>
+      <main id="screen" tabindex="-1"></main>
+      <footer><div><kbd>L1</kbd><kbd>R1</kbd> <span>Switch view</span> <kbd>↑ ↓</kbd> <span>Navigate</span> <kbd>×</kbd> <span>Select</span> <kbd>○</kbd> <span>Back</span></div><span class="foot-version">BUILD 0.1.0</span></footer>
+    </div>
+  </div>
+  <input hidden id="folder" type="file" webkitdirectory multiple aria-label="Choose a local folder">
+  <dialog id="details" aria-labelledby="dialog-title"></dialog>
+  <div id="notice" role="status" aria-live="polite"></div>
+</body>
+</html>

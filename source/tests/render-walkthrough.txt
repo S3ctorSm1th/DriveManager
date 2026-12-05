@@ -1,0 +1,33 @@
+# Native UI captures for docs/screenshots/native
+80 - 01-home
+20 right
+20 right
+20 right
+50 - 02-home-package
+40 cross 03-copy-confirm
+30 cross
+30 r1
+30 left
+30 left
+30 left
+60 - 04-library
+40 r1
+40 down
+50 - 05-files
+40 r1
+4 cross
+2 - 06-queue-copying
+400 -
+40 - 07-queue-finished
+40 l1
+30 l1
+30 l1
+60 - 08-home-finished
+30 l1
+40 l1 09-storage
+40 r1
+30 cross
+30 down
+30 right
+30 right
+40 right 10-settings

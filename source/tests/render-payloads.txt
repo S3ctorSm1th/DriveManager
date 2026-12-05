@@ -1,0 +1,24 @@
+# Captures for the payload manager and FTP server
+80 - p00-start
+30 l1
+30 l1
+40 - p01-payloads
+30 down
+30 down f02-payload-local
+30 r2
+30 down
+30 down p03-catalog
+30 cross p04-not-downloaded
+30 square p05-port
+30 triangle
+30 cross
+30 cross p06-add-repo
+30 circle
+30 r1
+30 down
+30 down
+30 down
+30 down
+30 down
+30 cross p07-ftp-on
+30 l1 p08-payloads-ftp
