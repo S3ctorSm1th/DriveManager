@@ -92,6 +92,8 @@ int main(int argc, char **argv) {
     close(fd);
     assert(send_payload(found[1].path, ntohs(addr.sin_port)) == ECONNREFUSED);
     assert(send_payload((root + "/missing.elf").c_str(), 9021) != 0);
+    for (const char *bad : {"1.2.3", "256.0.0.1", "1.2.3.4.5", "a.b.c.d", "1..2.3", "1.2.3.4 ", "1234.1.1.1"})
+        assert(send_payload(found[1].path, 9021, bad) == EINVAL);
 
     // FTP server, driven by Python's ftplib.
     if (python_test) {

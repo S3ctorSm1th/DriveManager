@@ -492,13 +492,16 @@ bool local_address(char *out, std::size_t size) noexcept {
     addr.sin_len = sizeof(addr);
 #endif
     addr.sin_port = htons(53);
-    inet_pton(AF_INET, "192.168.1.1", &addr.sin_addr);
+    addr.sin_addr.s_addr = htonl(0xC0A80101); // 192.168.1.1; nothing is sent.
     socklen_t length = sizeof(addr);
     bool ok = !connect(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) &&
               !getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &length) &&
               addr.sin_addr.s_addr != htonl(INADDR_ANY);
     close(fd);
-    if (ok) ok = inet_ntop(AF_INET, &addr.sin_addr, out, static_cast<socklen_t>(size)) != nullptr;
+    if (ok) {
+        const auto ip = ntohl(addr.sin_addr.s_addr);
+        ok = snprintf(out, size, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255) < int(size);
+    }
     return ok;
 }
 

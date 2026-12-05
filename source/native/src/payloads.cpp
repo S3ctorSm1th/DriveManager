@@ -258,6 +258,27 @@ int catalog_match(const char *file_name) noexcept {
     return best;
 }
 
+namespace {
+// Dotted IPv4 address to network order, without inet_pton (not in the console runtime).
+bool parse_ipv4(const char *text, std::uint32_t &out) noexcept {
+    std::uint32_t value = 0;
+    for (int part = 0; part < 4; ++part) {
+        if (*text < '0' || *text > '9') return false;
+        unsigned octet = 0;
+        for (int digits = 0; *text >= '0' && *text <= '9'; ++digits, ++text) {
+            if (digits == 3) return false;
+            octet = octet * 10 + unsigned(*text - '0');
+        }
+        if (octet > 255) return false;
+        value = value << 8 | octet;
+        if (part < 3 && *text++ != '.') return false;
+    }
+    if (*text) return false;
+    out = htonl(value);
+    return true;
+}
+} // namespace
+
 int send_payload(const char *path, unsigned port, const char *host) noexcept {
     if (!port || port > 65535) return EINVAL;
     Reader file;
@@ -271,7 +292,9 @@ int send_payload(const char *path, unsigned port, const char *host) noexcept {
     addr.sin_len = sizeof(addr);
 #endif
     addr.sin_port = htons(static_cast<std::uint16_t>(port));
-    if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) return EINVAL;
+    std::uint32_t address = 0;
+    if (!parse_ipv4(host, address)) return EINVAL;
+    addr.sin_addr.s_addr = address;
     const int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return errno;
     timeval timeout{10, 0};

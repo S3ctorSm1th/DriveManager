@@ -3,11 +3,14 @@
  * Copyright (C) 2026 BlackBearReloaded
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Keeps replacement C++ allocation operators internal to the executable.
+ * Keeps replacement C++ allocation operators internal to the executable, and the C
+ * functions DriveManager supplies in src/ps5_runtime.c because libc.prx lacks them.
  */
 
 {
     local:
         _Zn*;
         _Zd*;
+        opendir; fdopendir; readdir; rewinddir; dirfd; closedir;
+        strcasestr; random; srandom; __stdoutp; __stderrp;
 };
