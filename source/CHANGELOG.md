@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3 · new title ID
+
+- **Title ID is now `PPSA98848`** (was `PPSA98847`). Earlier `.pkg` builds registered `PPSA98847` on consoles as an installed app; a loader that finds that ID already registered may launch or keep the old, non-starting copy. The upstream example's troubleshooting guide asks for a title ID not registered by another application. Remove any old `PPSA98847` copy and its home-screen entry.
+
 ## 0.2.2 · fewer start-up requirements
 
 - **The app no longer needs two system libraries to start.** 0.1.1 to 0.2.1 linked `libSceAppInstUtil` (the system package installer) and `libkernel_sys` directly, so both had to load before the app could run. The native example this app is built on is reported to start on 12.70 without either. Refusing either one gives "Can't start the game or app".

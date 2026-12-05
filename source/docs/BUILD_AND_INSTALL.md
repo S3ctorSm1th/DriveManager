@@ -18,7 +18,7 @@ If your distribution uses versioned names, put the corresponding LLVM bin direct
 ## Build outputs
 
 ```text
-native/dist/PPSA98847/
+native/dist/PPSA98848/
   eboot.bin
   sce_module/libc.prx
   sce_sys/icon0.png
@@ -27,11 +27,11 @@ native/dist/PPSA98847/
 native/build/eboot.elf
 ```
 
-The title identity `PPSA98847` is a development placeholder chosen for this build. Its availability on a console is unverified. The archive provides the development folder and ELF for inspection plus SHA-256 checksums. The loader-oriented plaintext FSELF container uses the community boilerplate format. Its validation is structural.
+The title identity `PPSA98848` is a development placeholder chosen for this build. Its availability on a console is unverified. The archive provides the development folder and ELF for inspection plus SHA-256 checksums. The loader-oriented plaintext FSELF container uses the community boilerplate format. Its validation is structural.
 
 ## Console installation status
 
-A compatible, already configured homebrew title loader would need to import the **entire** `PPSA98847` folder as a development title. The artifact has not been imported or launched on a console. Follow the documentation of the loader you already use to determine whether it supports folder titles on your setup. The upstream readme describes the folder layout and the upstream test environment. The upstream result used ShadowMountPlus. Relapse by itself is not evidence that this application can be launched. [Upstream platform notes](https://github.com/drakmor/ps5-native-app-boilerplate/blob/470695e0c557f99ff2df0e36e4df713c5e636526/docs/PLATFORM_NOTES.md)
+A compatible, already configured homebrew title loader would need to import the **entire** `PPSA98848` folder as a development title. The artifact has not been imported or launched on a console. Follow the documentation of the loader you already use to determine whether it supports folder titles on your setup. The upstream readme describes the folder layout and the upstream test environment. The upstream result used ShadowMountPlus. Relapse by itself is not evidence that this application can be launched. [Upstream platform notes](https://github.com/drakmor/ps5-native-app-boilerplate/blob/470695e0c557f99ff2df0e36e4df713c5e636526/docs/PLATFORM_NOTES.md)
 
 Loading the folder this way is the only route tested upstream (ShadowMountPlus on 6.02 and 12.70). An installable package can also be built; see below. Use the preview for UI review and the host tests for storage validation independently of console installation. The console test matrix is in [firmware compatibility](FIRMWARE_COMPATIBILITY.md).
 
@@ -51,7 +51,7 @@ The desktop review has zero runtime web dependencies. An HTTP server is optional
 
 ```sh
 ./scripts/build-native.sh          # or build-ntfs-release.sh
-./scripts/build-pkg.sh             # writes artifacts/DriveManager-PS5-<version>-PPSA98847.pkg
+./scripts/build-pkg.sh             # writes artifacts/DriveManager-PS5-<version>-PPSA98848.pkg
 ```
 
 The script always packs the current `native/sce_sys/param.json`, so metadata fixes need no rebuild. It refuses a `contentVersion` starting with `00.` and zero `requiredSystemSoftwareVersion` or `sdkVersion` values. It also removes files the packer generates, so a folder extracted from an earlier package packs cleanly.

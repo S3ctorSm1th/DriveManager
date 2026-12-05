@@ -8,8 +8,8 @@
 # Usage:
 #   scripts/build-pkg.sh [title-folder] [output.pkg]
 #
-# title-folder defaults to native/dist/PPSA98847 (written by build-native.sh),
-# then artifacts/ntfs-build/PPSA98847 (written by build-ntfs-release.sh).
+# title-folder defaults to native/dist/PPSA98848 (written by build-native.sh),
+# then artifacts/ntfs-build/PPSA98848 (written by build-ntfs-release.sh).
 # Set MKPFS to the MkPFS.CSharp command if it is not on PATH as "mkpfs",
 # for example MKPFS=/mnt/c/Tools/MkPFS/mkpfs.exe under WSL.
 set -euo pipefail
@@ -18,7 +18,7 @@ param="$root/native/sce_sys/param.json"
 
 folder=${1:-}
 if [[ -z $folder ]]; then
-    for candidate in "$root/native/dist/PPSA98847" "$root/artifacts/ntfs-build/PPSA98847"; do
+    for candidate in "$root/native/dist/PPSA98848" "$root/artifacts/ntfs-build/PPSA98848"; do
         [[ -f $candidate/eboot.bin ]] && { folder=$candidate; break; }
     done
 fi

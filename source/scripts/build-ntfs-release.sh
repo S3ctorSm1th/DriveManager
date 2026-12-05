@@ -27,6 +27,6 @@ export CXX=$(command -v clang++)
 bash scripts/test-host.sh
 bash scripts/build-native.sh
 python3 scripts/check-imports.py native/build/eboot.elf native/tooling/native/runtime/api-surface.txt
-cp -R native/dist/PPSA98847 "$out/"
+cp -R native/dist/PPSA98848 "$out/"
 cp native/build/eboot.elf "$out/"
-echo "Native title ready in $out/PPSA98847"
+echo "Native title ready in $out/PPSA98848"

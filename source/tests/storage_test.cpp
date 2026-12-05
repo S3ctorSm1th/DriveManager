@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
     fs::create_directory(target);
     fs::create_directory(source / "Notes");
     std::ofstream(title / "sce_sys" / "param.json") <<
-      R"({"titleId":"PPSA98847","contentVersion":"01.004.000","requiredSystemSoftwareVersion":"0x12070000","localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Milky Way"}}})";
+      R"({"titleId":"PPSA98848","contentVersion":"01.004.000","requiredSystemSoftwareVersion":"0x12070000","localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"Milky Way"}}})";
 
     const auto png = fs::path(argv[1]);
     fs::copy_file(png, title / "sce_sys" / "icon0.png");
@@ -116,7 +116,7 @@ int main(int argc, char **argv) {
 
     Metadata details{};
     check(metadata(title.c_str(),details) && std::string(details.title) == "Milky Way" &&
-          std::string(details.version) == "01.004.000" && std::string(details.title_id) == "PPSA98847",
+          std::string(details.version) == "01.004.000" && std::string(details.title_id) == "PPSA98848",
           "valid localized metadata");
     check(artwork(title.c_str(),true,child) && fs::path(child).filename() == "icon0.png",
           "artwork fallback selection");

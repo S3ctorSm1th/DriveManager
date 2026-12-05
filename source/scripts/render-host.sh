@@ -63,7 +63,7 @@ apps = [("PPSA01001", "Aster Veil", "01.004.000", 48_200_000_000, False, True),
         ("PPSA01002", "North Arc", "02.000.000", 31_500_000_000, False, True),
         ("PPSA01003", "Vesper Tide", "01.000.000", 9_800_000_000, False, False),
         ("CUSA00104", "Harbor Lights", "01.05", 14_100_000_000, True, True),
-        ("PPSA98847", "DriveManager", "01.000.000", 2_400_000, False, False)]
+        ("PPSA98848", "DriveManager", "01.000.000", 2_400_000, False, False)]
 for title_id, name, version, size, ps4, save in apps:
     folder = fixture / "user" / "app" / title_id
     folder.mkdir(parents=True)
