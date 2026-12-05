@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 · features, part 2
+
+- **Payloads tab.** A catalogue of 26 well-known PS5 payload projects (loaders, homebrew enablers, network servers, developer tools and payload mirrors), each with its GitHub releases page, a short description and whether a copy is already on one of your drives.
+- **Send payloads.** Payload files (`.elf`, `.bin`, `.self`) in a `payloads` folder or at the top of any USB drive, or in `/download0/DriveManager/payloads`, are listed as Ready. Cross sends one to the loader; Square switches between port 9021 (elfldr), 9027 (etaHEN) and 9020.
+- **Add your own repos.** Triangle on Payloads adds a GitHub `owner/name` (a full github.com link also works). They are kept in `/download0/DriveManager/repos.txt`; Cross removes one.
+- **FTP server.** Settings → FTP server starts a server on port 2121 and shows its `ftp://` address. It supports listing, download with resume, upload, rename, delete and new folders, and stays read-only on NTFS drives.
+- The app cannot download from GitHub by itself yet: that needs HTTPS, which this build does not include. Get payloads on a phone or PC, then copy them over by USB or FTP.
+
 ## 0.2.0 · features, part 1
 
 - **Install from any drive.** `.pkg` files on exFAT and FAT32 USB drives install through the same loopback stream as NTFS drives. The install dialog can copy the package instead (Square).

@@ -4,7 +4,7 @@
 
 | Capability | Native built | Desktop preview and evidence |
 | --- | --- | --- |
-| Controller-first sections | Five L1/R1 tabs plus Settings | Native screens rendered on the host with scripted controller input. Desktop preview keeps its seven sections. Physical controller pending. |
+| Controller-first sections | Six L1/R1 tabs plus Settings | Native screens rendered on the host with scripted controller input. Desktop preview keeps its seven sections. Physical controller pending. |
 | Mounted storage detection and actual capacity | Path probes and 64-bit `statfs` | Sample drives clearly labeled. Browser local paths expose files and byte counts. |
 | FAT32, exFAT, NTFS, 8 TB, GPT, MBR | OS-mounted paths only | Research documented. Specific disk formats and partition access pending on console. |
 | Multi-drive browsing | Exposed USB mount paths, application resources and private data | Fixture folder navigation tested. |
@@ -26,6 +26,8 @@
 | Settings | Copy check, keep free space, sort order, library view (session only) | Copy check covered by host tests. |
 | Safe external drive handling | Read-only storage browser. No formatting, erasure, external writes or raw USB actions. | Local import is read-only. |
 | 1080p/4K | 1080p target compiled. Native 4K pending. | Browser layout checked at 390×844, 1920×1080 and 3840×2160. |
-| Runtime offline | Native source has no network requests | Embedded browser resources and zero network requests in tests. |
+| Payload manager | Payloads tab: 26 built-in projects, repos you add (`repos.txt`), payload files found on USB drives and in `/download0/DriveManager/payloads`, sent to a loader on port 9021, 9027 or 9020 | Host tests cover repo parsing, finding payloads, catalogue matching and sending to a fake loader. Downloads from GitHub need HTTPS, which this build does not have. |
+| FTP server | Port 2121, passive mode, any login, read-only on NTFS; toggle in Settings | Host test with Python's ftplib: list, download, resume, upload, rename, delete, folders, path escapes. |
+| Network use | Loopback only for installs and payloads. FTP listens on the local network only when turned on. | Embedded browser resources and zero network requests in tests. |
 | Native development artifact | Built and inspected | Native ELF and development title folder included. |
 | Installable PKG | `scripts/build-pkg.sh` packs the title with MkPFS.CSharp | Untested on hardware. The folder route through ShadowMountPlus is the tested one. |

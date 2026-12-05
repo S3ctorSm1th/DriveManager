@@ -22,3 +22,7 @@ fi
 "${CXX:-c++}" -std=c++20 -O2 -pthread -Wall -Wextra -Werror "${san[@]}" -DDM_PACKAGE_INSTALL=1 \
   -I native/src tests/install_stream_test.cpp native/src/fileio.cpp -o "$build/install-stream-test"
 "$build/install-stream-test"
+"${CXX:-c++}" -std=c++20 -O2 -pthread -Wall -Wextra -Wpedantic -Werror "${san[@]}" \
+  -I native/src tests/network_test.cpp native/src/payloads.cpp native/src/ftp.cpp native/src/fileio.cpp \
+  -o "$build/network-test"
+"$build/network-test" tests/ftp_test.py

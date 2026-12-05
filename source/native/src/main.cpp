@@ -4,7 +4,9 @@
 #include "controller.hpp"
 #include "demo_renderer.hpp"
 #include "fileops.hpp"
+#include "ftp.hpp"
 #include "package_info.hpp"
+#include "payloads.hpp"
 #include "prefs.hpp"
 #include "storage.hpp"
 #ifdef DM_NATIVE_NTFS
@@ -44,6 +46,12 @@ extern "C" int sceKernelUsleep(std::uint32_t);
 constexpr const char *destination = DM_VOLUME_ROOT "/download0/DriveManager";
 constexpr const char *settings_file = DM_VOLUME_ROOT "/download0/DriveManager/settings.txt";
 constexpr const char *log_file = DM_VOLUME_ROOT "/download0/DriveManager/log.txt";
+constexpr const char *repos_file = DM_VOLUME_ROOT "/download0/DriveManager/repos.txt";
+constexpr const char *payload_folder = DM_VOLUME_ROOT "/download0/DriveManager/payloads";
+constexpr unsigned ftp_default_port = 2121;
+// elfldr listens on 9021. etaHEN runs its own loader on 9027 and the exploit loader uses 9020.
+constexpr unsigned loader_ports[] = {9021, 9027, 9020};
+constexpr unsigned loader_port_count = sizeof(loader_ports) / sizeof(*loader_ports);
 constexpr const char *volumes[] = {
     DM_VOLUME_ROOT "/app0", DM_VOLUME_ROOT "/download0", DM_VOLUME_ROOT "/mnt/usb0",
     DM_VOLUME_ROOT "/mnt/usb1", DM_VOLUME_ROOT "/mnt/usb2", DM_VOLUME_ROOT "/mnt/usb3",
@@ -55,17 +63,18 @@ constexpr const char *volumes[] = {
 };
 constexpr unsigned volume_count = sizeof(volumes) / sizeof(*volumes);
 constexpr unsigned destination_volume = 1; // /download0 holds the copy destination.
-constexpr const char *tab_names[] = {"Home", "Library", "Files", "Queue", "Storage"};
-constexpr unsigned page_count = 6;          // The five tabs plus Settings.
+constexpr const char *tab_names[] = {"Home", "Library", "Files", "Queue", "Storage", "Payloads"};
+constexpr unsigned tab_count = sizeof(tab_names) / sizeof(*tab_names);
+constexpr unsigned page_count = tab_count + 1; // The tabs plus Settings.
 constexpr unsigned queue_limit = 20;
 constexpr unsigned rows = 11;               // File and list rows per screen.
 constexpr unsigned columns = 4, cards = 8;  // Library grid.
 constexpr std::uint64_t gigabyte = 1000ULL * 1000 * 1000;
 constexpr unsigned reserve_options[] = {0, 10, 25, 50, 100};
 constexpr unsigned reserve_count = sizeof(reserve_options) / sizeof(*reserve_options);
-constexpr unsigned setting_count = 6;
+constexpr unsigned setting_count = 7;
 
-enum Page { home, library, files, queue_page, storage_page, settings };
+enum Page { home, library, files, queue_page, storage_page, payloads_page, settings };
 
 struct Job {
     char path[path_size];
@@ -129,11 +138,32 @@ bool pending_install = false;
 bool confirm = false;
 bool menu = false, delete_confirm = false;
 unsigned menu_cursor = 0;
-enum class Typing { none, rename, make_folder } typing = Typing::none;
+enum class Typing { none, rename, make_folder, repo } typing = Typing::none;
 char typed[name_size]{};
 unsigned type_cursor = 0;
 constexpr char name_alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.()";
 constexpr unsigned name_alphabet_size = sizeof(name_alphabet) - 1;
+constexpr char repo_alphabet[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-_.";
+constexpr unsigned repo_alphabet_size = sizeof(repo_alphabet) - 1;
+const char *typing_alphabet() noexcept { return typing == Typing::repo ? repo_alphabet : name_alphabet; }
+unsigned typing_alphabet_size() noexcept { return typing == Typing::repo ? repo_alphabet_size : name_alphabet_size; }
+
+// Payload manager state. Rows list payload files found on drives, then the built-in
+// catalogue, then repos the user added.
+enum class RowKind { local, catalog, user };
+struct PayloadRow { RowKind kind; unsigned index; };
+constexpr unsigned local_limit = 48, user_repo_limit = 64;
+LocalPayload local_payloads[local_limit];
+unsigned local_count = 0;
+char user_repos[user_repo_limit][repo_size];
+unsigned user_repo_count = 0;
+PayloadRow payload_rows[local_limit + 64 + user_repo_limit];
+unsigned payload_row_count = 0;
+unsigned loader_port_index = 0;
+bool delete_repo = false;
+bool ftp_enabled = false;
+int ftp_error = 0;
+char ftp_address[48]{};
 bool logging = true;
 bool analyzer_running = false;
 bool worker_ready = false;
@@ -752,6 +782,8 @@ void switch_volume(int direction) noexcept {
     }
 }
 
+void refresh_payloads() noexcept;
+
 void set_page(unsigned target) noexcept {
     // Home and Library show the same titles, so the selection carries between them.
     const bool keep = titles_only() && (target == home || target == library);
@@ -763,6 +795,10 @@ void set_page(unsigned target) noexcept {
     if (lists_entries()) {
         rebuild_list();
         select_art();
+    }
+    if (page == payloads_page) {
+        refresh_payloads();
+        if (!local_address(ftp_address, sizeof(ftp_address))) ftp_address[0] = '\0';
     }
 }
 
@@ -808,8 +844,86 @@ void save_preferences() noexcept {
     settings.sort_mode = sort_mode;
     settings.grid = grid;
     settings.logging = logging;
+    settings.ftp = ftp_enabled;
     mkdir(destination, 0700);
     if (!save_settings(settings_file, settings)) snprintf(message, sizeof(message), "Settings could not be saved");
+}
+
+// ---------------------------------------------------------------- payloads and FTP
+void refresh_payloads() noexcept {
+    const char *roots[volume_count + 33];
+    unsigned root_count = 0;
+    roots[root_count++] = destination; // Also finds destination/payloads, the FTP upload spot.
+    for (unsigned i = 2; i < volume_count; ++i)
+        if (model.accessible[i] && strcmp(volumes[i], "/mnt")) roots[root_count++] = volumes[i];
+#ifdef DM_NATIVE_NTFS
+    static char ntfs_roots[32][48];
+    const auto ntfs_count = usbntfs_roots(ntfs_roots, 32);
+    for (std::size_t i = 0; i < ntfs_count; ++i) roots[root_count++] = ntfs_roots[i];
+#endif
+    local_count = find_payloads(roots, root_count, local_payloads, local_limit);
+    user_repo_count = load_user_repos(repos_file, user_repos, user_repo_limit);
+    payload_row_count = 0;
+    for (unsigned i = 0; i < local_count; ++i) payload_rows[payload_row_count++] = {RowKind::local, i};
+    for (unsigned i = 0; i < catalog_count; ++i) payload_rows[payload_row_count++] = {RowKind::catalog, i};
+    for (unsigned i = 0; i < user_repo_count; ++i) payload_rows[payload_row_count++] = {RowKind::user, i};
+    if (cursor >= payload_row_count) cursor = payload_row_count ? payload_row_count - 1 : 0;
+}
+
+// The downloaded copy of a catalogue entry, if one was found on a drive.
+const LocalPayload *local_copy(unsigned catalog_index) noexcept {
+    for (unsigned i = 0; i < local_count; ++i)
+        if (catalog_match(local_payloads[i].name) == static_cast<int>(catalog_index)) return &local_payloads[i];
+    return nullptr;
+}
+
+void send_selected(const LocalPayload &payload) noexcept {
+    const unsigned port = loader_ports[loader_port_index];
+    const int error = send_payload(payload.path, port);
+    log_line("send payload %s to port %u: %s", payload.path, port, error ? error_text(error) : "sent");
+    if (!error) snprintf(message, sizeof(message), "Sent %.48s to port %u", payload.name, port);
+    else if (error == ECONNREFUSED)
+        snprintf(message, sizeof(message), "Nothing is listening on port %u. Load a loader first, or Square for another port.", port);
+    else snprintf(message, sizeof(message), "Could not send it: %s", error_text(error));
+}
+
+void payload_action() noexcept {
+    if (cursor >= payload_row_count) return;
+    const auto row = payload_rows[cursor];
+    if (row.kind == RowKind::local) send_selected(local_payloads[row.index]);
+    else if (row.kind == RowKind::catalog) {
+        if (const auto *copy = local_copy(row.index)) send_selected(*copy);
+        else snprintf(message, sizeof(message), "Not on your drives yet. Get it from github.com/%.44s",
+                      catalog[row.index].repo);
+    } else {
+        delete_repo = delete_confirm = true;
+    }
+}
+
+void add_typed_repo() noexcept {
+    mkdir(destination, 0700);
+    const int error = add_user_repo(repos_file, typed);
+    if (error == EINVAL) snprintf(message, sizeof(message), "Type it as owner/name, for example ps5-payload-dev/elfldr");
+    else if (error == EEXIST) snprintf(message, sizeof(message), "That repo is already in the list");
+    else if (error) snprintf(message, sizeof(message), "Could not save the repo: %s", error_text(error));
+    else {
+        snprintf(message, sizeof(message), "Repo added");
+        log_line("added repo %s", typed);
+        refresh_payloads();
+        cursor = payload_row_count ? payload_row_count - 1 : 0;
+    }
+}
+
+void apply_ftp() noexcept {
+    if (ftp_enabled) {
+        ftp_error = ftp_start(ftp_default_port, DM_VOLUME_ROOT);
+        if (ftp_error) ftp_enabled = false;
+        log_line("ftp server %s", ftp_error ? error_text(ftp_error) : "started");
+    } else if (ftp_running()) {
+        ftp_stop();
+        log_line("ftp server stopped");
+    }
+    if (!local_address(ftp_address, sizeof(ftp_address))) ftp_address[0] = '\0';
 }
 
 bool enqueue(bool quiet = false) noexcept {
@@ -961,6 +1075,11 @@ void change_setting(int direction) noexcept {
         logging = !logging;
         log_open(logging ? log_file : nullptr);
         break;
+    case 5:
+        ftp_enabled = !ftp_enabled;
+        apply_ftp();
+        if (ftp_error) snprintf(message, sizeof(message), "FTP server could not start: %s", error_text(ftp_error));
+        break;
     default: return;
     }
     save_preferences();
@@ -1021,24 +1140,33 @@ bool update() noexcept {
         else if (pressed & cross) { confirm = false; enqueue(); }
         else if ((pressed & square) && pending_install && !ntfs_selected()) pending_install = false;
     } else if (delete_confirm) {
-        if (pressed & circle) delete_confirm = false;
-        else if (pressed & cross) {
+        if (pressed & circle) delete_confirm = delete_repo = false;
+        else if (pressed & cross && delete_repo) {
+            delete_confirm = delete_repo = false;
+            if (cursor < payload_row_count && payload_rows[cursor].kind == RowKind::user) {
+                const int error = remove_user_repo(repos_file, user_repos[payload_rows[cursor].index]);
+                snprintf(message, sizeof(message), error ? "Could not remove it" : "Repo removed");
+                refresh_payloads();
+            }
+        } else if (pressed & cross) {
             delete_confirm = false;
             if (const auto *entry = selected_entry()) request_op(Op::remove, entry->name, nullptr);
         }
     } else if (typing != Typing::none) {
         auto n = strlen(typed);
         if (pressed & circle) typing = Typing::none;
-        if (pressed & left) type_cursor = (type_cursor + name_alphabet_size - 1) % name_alphabet_size;
-        if (pressed & right) type_cursor = (type_cursor + 1) % name_alphabet_size;
-        if (pressed & up) type_cursor = (type_cursor + name_alphabet_size - 10) % name_alphabet_size;
-        if (pressed & down) type_cursor = (type_cursor + 10) % name_alphabet_size;
+        const unsigned size = typing_alphabet_size();
+        if (pressed & left) type_cursor = (type_cursor + size - 1) % size;
+        if (pressed & right) type_cursor = (type_cursor + 1) % size;
+        if (pressed & up) type_cursor = (type_cursor + size - 10) % size;
+        if (pressed & down) type_cursor = (type_cursor + 10) % size;
         if ((pressed & square) && n > 0) typed[--n] = '\0';
-        if ((pressed & cross) && n < sizeof(typed) - 1) { typed[n] = name_alphabet[type_cursor]; typed[n + 1] = '\0'; }
+        if ((pressed & cross) && n < sizeof(typed) - 1) { typed[n] = typing_alphabet()[type_cursor % size]; typed[n + 1] = '\0'; }
         if ((pressed & options) && n && typing != Typing::none) {
             const auto *entry = selected_entry();
             if (typing == Typing::rename && entry) request_op(Op::rename, entry->name, typed);
             else if (typing == Typing::make_folder) request_op(Op::make_folder, typed, nullptr);
+            else if (typing == Typing::repo) add_typed_repo();
             typing = Typing::none;
         }
     } else if (menu) {
@@ -1121,6 +1249,21 @@ bool update() noexcept {
         if (pressed & cross) analyze_selected();
         if ((pressed & circle) && analyzer_running) model.analysis_cancel = true;
         if (pressed & square) set_page(files);
+    } else if (page == payloads_page) {
+        if (pressed & (up | down | l2 | r2))
+            move_cursor(payload_row_count, pressed & l2 ? -static_cast<int>(rows) : pressed & r2 ? static_cast<int>(rows) :
+                                           pressed & up ? -1 : 1);
+        if (pressed & cross) payload_action();
+        if (pressed & square) loader_port_index = (loader_port_index + 1) % loader_port_count;
+        if (pressed & triangle) {
+            typing = Typing::repo;
+            typed[0] = '\0';
+            type_cursor = 0;
+        }
+        if (pressed & options) {
+            refresh_payloads();
+            snprintf(message, sizeof(message), "Found %u payload file%s", local_count, local_count == 1 ? "" : "s");
+        }
     } else if (page == settings) {
         if (pressed & up) setting_cursor = setting_cursor ? setting_cursor - 1 : 0;
         if (pressed & down && setting_cursor + 1 < setting_count) ++setting_cursor;
@@ -1143,28 +1286,28 @@ void draw_header(Canvas &canvas) noexcept {
     canvas.rectangle(111, 57, 8, 2, white);
     text(canvas, 156, 42, "DriveManager", 4, white);
 
-    unsigned x = 520;
-    x += key_badge(canvas, x, 39, "L1", bg) + 14;
-    for (unsigned i = 0; i < 5; ++i) {
+    unsigned x = 470;
+    x += key_badge(canvas, x, 39, "L1", bg) + 12;
+    for (unsigned i = 0; i < tab_count; ++i) {
         const auto width = text_width(strlen(tab_names[i]), 3);
         unsigned count = 0;
         if (i == queue_page) count = waiting_jobs();
         char number[12];
         snprintf(number, sizeof(number), "%u", count);
         const unsigned extra = count ? text_width(strlen(number), 2) + 30 : 0;
-        const unsigned pill = width + 48 + extra;
+        const unsigned pill = width + 40 + extra;
         if (page == i) rounded(canvas, x, 30, pill, 52, 26, white);
-        text(canvas, x + 24, 46, tab_names[i], 3, page == i ? bg : soft);
+        text(canvas, x + 20, 46, tab_names[i], 3, page == i ? bg : soft);
         if (count) {
-            rounded(canvas, x + 24 + width + 12, 43, extra - 12, 26, 13, badge_blue);
-            text(canvas, x + 24 + width + 21, 49, number, 2, white);
+            rounded(canvas, x + 20 + width + 12, 43, extra - 12, 26, 13, badge_blue);
+            text(canvas, x + 20 + width + 21, 49, number, 2, white);
         }
-        x += pill + 8;
+        x += pill + 6;
     }
     key_badge(canvas, x + 6, 39, "R1", bg);
 
-    canvas.circle(1494, 56, 6, pad_was_ready ? green : amber);
-    text(canvas, 1512, 49, pad_was_ready ? "Controller ready" : "No controller", 2, soft);
+    canvas.circle(1590, 56, 6, pad_was_ready ? green : amber);
+    text(canvas, 1606, 49, pad_was_ready ? "Controller" : "No pad", 2, soft);
     const bool on = page == settings;
     canvas.circle(1798, 56, 27, on ? white : edge);
     canvas.circle(1798, 56, 25, on ? white : surface);
@@ -2000,6 +2143,186 @@ void draw_storage(Canvas &canvas) noexcept {
 }
 
 // ---------------------------------------------------------------- Settings
+// ---------------------------------------------------------------- payloads page
+Color category_tint(const char *category) noexcept {
+    if (!strcmp(category, "Loader")) return blue;
+    if (!strcmp(category, "Homebrew enabler")) return amber;
+    if (!strcmp(category, "Games")) return green;
+    if (!strcmp(category, "Network")) return light;
+    if (!strcmp(category, "Developer")) return color(196, 160, 255);
+    if (!strcmp(category, "Tools")) return color(255, 150, 200);
+    return soft;
+}
+
+unsigned pill(Canvas &canvas, unsigned x, unsigned y, const char *label, Color tint) noexcept {
+    const unsigned w = text_width(strlen(label), 2) + 24;
+    rounded(canvas, x, y, w, 30, 15, darker(tint));
+    text(canvas, x + 12, y + 8, label, 2, tint);
+    return w;
+}
+
+// Word-wraps text into lines of at most max_width pixels. Returns the y below the last line.
+unsigned wrapped(Canvas &canvas, unsigned x, unsigned y, const char *value, unsigned scale, Color tint,
+                 unsigned max_width, unsigned line_height, unsigned max_lines = 6) noexcept {
+    const unsigned per_line = (max_width + scale) / (6 * scale);
+    char line_text[208];
+    unsigned lines = 0;
+    while (*value && lines < max_lines) {
+        while (*value == ' ') ++value;
+        unsigned length = static_cast<unsigned>(strnlen(value, 200));
+        if (length > per_line) {
+            unsigned cut = per_line;
+            while (cut > 0 && value[cut] != ' ') --cut;
+            length = cut ? cut : per_line;
+        }
+        snprintf(line_text, sizeof(line_text), "%.*s", static_cast<int>(length), value);
+        text(canvas, x, y, line_text, scale, tint, max_width);
+        value += length;
+        y += line_height;
+        ++lines;
+    }
+    return y;
+}
+
+void draw_payloads(Canvas &canvas) noexcept {
+    text(canvas, 96, 132, "Payloads", 6, white);
+    char summary[120];
+    snprintf(summary, sizeof(summary), "%u on your drives   %u projects   %u added by you", local_count, catalog_count,
+             user_repo_count);
+    text(canvas, 96, 196, summary, 2, muted);
+
+    // List.
+    constexpr unsigned list_x = 96, list_w = 880, top_y = 236, row_h = 60, visible_rows = 12;
+    const unsigned first = cursor >= visible_rows ? cursor - visible_rows + 1 : 0;
+    for (unsigned r = 0; r < visible_rows && first + r < payload_row_count; ++r) {
+        const unsigned i = first + r, y = top_y + r * row_h;
+        const auto row = payload_rows[i];
+        const bool on = i == cursor;
+        if (on) panel(canvas, list_x, y, list_w, row_h - 8, 14, light, raised);
+        else if (r % 2 == 0) rounded(canvas, list_x, y, list_w, row_h - 8, 14, surface);
+        const char *name = "", *category = "", *status = "";
+        Color status_tint = muted, tint = soft;
+        char size[24];
+        if (row.kind == RowKind::local) {
+            const auto &item = local_payloads[row.index];
+            name = item.name;
+            category = "Ready";
+            tint = green;
+            bytes(item.size, size, sizeof(size));
+            status = size;
+            status_tint = soft;
+        } else if (row.kind == RowKind::catalog) {
+            const auto &entry = catalog[row.index];
+            name = entry.name;
+            category = entry.category;
+            tint = category_tint(category);
+            const bool have = local_copy(row.index) != nullptr;
+            status = have ? "On a drive" : *entry.file ? "Download" : "Browse";
+            status_tint = have ? green : muted;
+        } else {
+            name = user_repos[row.index];
+            category = "Your repo";
+            tint = light;
+            status = "Added";
+        }
+        const unsigned pw = pill(canvas, list_x + 18, y + 11, category, tint);
+        text(canvas, list_x + 18 + pw + 18, y + 13, name, 3, on ? white : soft, list_w - pw - 220);
+        text_right(canvas, list_x + list_w - 22, y + 17, status, 2, status_tint);
+    }
+    if (payload_row_count > visible_rows) {
+        const unsigned track_h = visible_rows * row_h - 8;
+        const unsigned thumb = track_h * visible_rows / payload_row_count;
+        const unsigned offset = (track_h - thumb) * first / (payload_row_count - visible_rows);
+        rounded(canvas, list_x + list_w + 10, top_y, 6, track_h, 3, track);
+        rounded(canvas, list_x + list_w + 10, top_y + offset, 6, thumb, 3, slate);
+    }
+
+    // Details.
+    constexpr unsigned x = 1010, w = 814;
+    panel(canvas, x, 126, w, 470, 22, line, surface);
+    if (cursor < payload_row_count) {
+        const auto row = payload_rows[cursor];
+        char repo_line[160], status_text[240];
+        const LocalPayload *copy = nullptr;
+        const char *title = "", *category = "", *description = "", *repo = nullptr;
+        if (row.kind == RowKind::local) {
+            copy = &local_payloads[row.index];
+            title = copy->name;
+            category = "Ready";
+            const int match = catalog_match(copy->name);
+            if (match >= 0) { repo = catalog[match].repo; description = catalog[match].description; }
+            else description = "A payload file found on your drives.";
+        } else if (row.kind == RowKind::catalog) {
+            const auto &entry = catalog[row.index];
+            title = entry.name;
+            category = entry.category;
+            description = entry.description;
+            repo = entry.repo;
+            copy = local_copy(row.index);
+        } else {
+            title = user_repos[row.index];
+            category = "Your repo";
+            repo = user_repos[row.index];
+            description = "Added by you. Check its releases page for payload files.";
+        }
+        text(canvas, x + 36, 158, title, 5, white, w - 72);
+        pill(canvas, x + 36, 222, category, row.kind == RowKind::local ? green :
+                                            row.kind == RowKind::user ? light : category_tint(category));
+        unsigned y = 276;
+        if (repo) {
+            snprintf(repo_line, sizeof(repo_line), "github.com/%s/releases", repo);
+            text(canvas, x + 36, y, repo_line, 2, light, w - 72);
+            y += 40;
+        }
+        y = wrapped(canvas, x + 36, y, description, 3, soft, w - 72, 34, 3) + 14;
+        if (copy) {
+            char size[24];
+            bytes(copy->size, size, sizeof(size));
+            snprintf(status_text, sizeof(status_text), "Found %s (%s)", copy->path + strlen(DM_VOLUME_ROOT), size);
+            canvas.circle(x + 44, y + 9, 7, green);
+            wrapped(canvas, x + 62, y, status_text, 2, green, w - 100, 28, 2);
+            snprintf(status_text, sizeof(status_text), "Cross sends it to the loader on port %u.", loader_ports[loader_port_index]);
+            text(canvas, x + 36, 540, status_text, 2, white, w - 72);
+        } else if (row.kind == RowKind::user) {
+            wrapped(canvas, x + 36, y, "Download a payload from it on a phone or PC, then put it in a payloads "
+                    "folder on a USB drive or upload it over FTP.", 2, muted, w - 72, 28, 3);
+            text(canvas, x + 36, 540, "Cross removes it from your list.", 2, white, w - 72);
+        } else {
+            wrapped(canvas, x + 36, y, "Not on your drives yet. This build cannot download over HTTPS, so get the "
+                    "release on a phone or PC, then put it in a payloads folder on a USB drive or upload it over FTP.",
+                    2, muted, w - 72, 28, 4);
+            text(canvas, x + 36, 540, "Release notes say which firmware each version supports.", 2, amber, w - 72);
+        }
+    }
+
+    // Loader port.
+    panel(canvas, x, 616, w, 150, 22, line, surface);
+    static const char *const loader_names[] = {"elfldr", "etaHEN loader", "Exploit loader"};
+    text(canvas, x + 36, 640, "Send to", 2, muted);
+    char port_text[16];
+    snprintf(port_text, sizeof(port_text), "%u", loader_ports[loader_port_index]);
+    const unsigned pw = text(canvas, x + 36, 674, port_text, 6, white);
+    text(canvas, x + 36 + pw + 24, 694, loader_names[loader_port_index], 3, soft);
+    pad_glyph(canvas, x + w - 220, 700, Glyph::square, muted, surface);
+    text(canvas, x + w - 192, 690, "Switch port", 2, muted);
+
+    // FTP.
+    const bool running = ftp_running();
+    panel(canvas, x, 786, w, 190, 22, running ? green : line, surface);
+    canvas.circle(x + 46, 818, 8, running ? green : slate);
+    text(canvas, x + 66, 810, running ? "FTP server is on" : "FTP server is off", 3, white);
+    if (running) {
+        char where[80];
+        snprintf(where, sizeof(where), "ftp://%s:%u", ftp_address[0] ? ftp_address : "<console IP>", ftp_port());
+        text(canvas, x + 36, 856, where, 4, green, w - 72);
+        text(canvas, x + 36, 912, "Upload payloads to /download0/DriveManager/payloads,", 2, muted, w - 72);
+        text(canvas, x + 36, 940, "then press Options here to look again.", 2, muted, w - 72);
+    } else {
+        wrapped(canvas, x + 36, 856, "Turn it on in Settings to copy payloads and packages from a PC or phone "
+                "straight to the console.", 2, muted, w - 72, 30, 3);
+    }
+}
+
 void draw_settings(Canvas &canvas) noexcept {
     text(canvas, 96, 150, "Settings", 7, white);
     text(canvas, 96, 228, "Changes apply right away", 2, muted);
@@ -2012,21 +2335,27 @@ void draw_settings(Canvas &canvas) noexcept {
         {"Sort lists by", "Applies to Home, Library and Files. Square also switches it there."},
         {"Library view", "Triangle also switches it in Library."},
         {"Save activity log", "Writes installs, copies and file actions to log.txt next to your copies."},
-        {"Copy destination", "Copies, settings and the log are saved here."},
+        {"FTP server", "Port 2121. Browse and upload from a PC or phone on the same network."},
+        {"Copy destination", "Copies, settings, the log and uploaded payloads are saved here."},
     };
-    constexpr unsigned x = 560, w = 1264;
+    constexpr unsigned x = 560, w = 1264, step = 114, h = 102;
     for (unsigned i = 0; i < setting_count; ++i) {
-        const unsigned y = 132 + i * 120;
+        const unsigned y = 126 + i * step;
         const bool on = i == setting_cursor;
-        if (on) focus_ring(canvas, x, y, w, 108, 18);
-        panel(canvas, x, y, w, 108, 18, on ? light : line, on ? raised : surface);
-        text(canvas, x + 32, y + 26, items[i].label, 3, white);
-        text(canvas, x + 32, y + 66, items[i].detail, 2, muted, w - 320);
+        if (on) focus_ring(canvas, x, y, w, h, 18);
+        panel(canvas, x, y, w, h, 18, on ? light : line, on ? raised : surface);
+        text(canvas, x + 32, y + 22, items[i].label, 3, white);
+        text(canvas, x + 32, y + 62, items[i].detail, 2, muted, w - 320);
         const unsigned right = x + w - 32;
-        if (i == 0 || i == 4) {
-            const bool value_on = i == 0 ? model.verify : logging;
-            rounded(canvas, right - 72, y + 36, 72, 38, 19, value_on ? blue : edge);
-            canvas.circle(value_on ? right - 19 : right - 53, y + 55, 14, white);
+        if (i == 0 || i == 4 || i == 5) {
+            const bool value_on = i == 0 ? model.verify : i == 4 ? logging : ftp_enabled;
+            rounded(canvas, right - 72, y + 32, 72, 38, 19, value_on ? blue : edge);
+            canvas.circle(value_on ? right - 19 : right - 53, y + 51, 14, white);
+            if (i == 5 && ftp_enabled) {
+                char where[80];
+                snprintf(where, sizeof(where), "ftp://%s:%u", ftp_address[0] ? ftp_address : "<console IP>", ftp_port());
+                text_right(canvas, right - 96, y + 40, where, 2, green);
+            }
             continue;
         }
         char value[48];
@@ -2036,15 +2365,17 @@ void draw_settings(Canvas &canvas) noexcept {
         } else if (i == 2) snprintf(value, sizeof(value), sort_mode ? "Largest first" : "Name");
         else if (i == 3) snprintf(value, sizeof(value), grid ? "Grid" : "List");
         else snprintf(value, sizeof(value), "/download0/DriveManager");
-        if (i == 5) { text_right(canvas, right, y + 44, value, 2, soft); continue; }
+        if (i == 6) { text_right(canvas, right, y + 40, value, 2, soft); continue; }
         const auto vw = text_width(strlen(value), 3);
-        text(canvas, right - vw - 34, y + 42, value, 3, white);
+        text(canvas, right - vw - 34, y + 38, value, 3, white);
         if (on) {
-            text(canvas, right - vw - 64, y + 42, "<", 3, light);
-            text(canvas, right - 15, y + 42, ">", 3, light);
+            text(canvas, right - vw - 64, y + 38, "<", 3, light);
+            text(canvas, right - 15, y + 38, ">", 3, light);
         }
     }
-    text(canvas, 560, 868, "Not available in this build: keeping the console awake during copies.", 2, muted);
+    text(canvas, 96, 320, "Not in this build:", 2, muted);
+    text(canvas, 96, 348, "keeping the console awake", 2, muted);
+    text(canvas, 96, 376, "during copies.", 2, muted);
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -2070,6 +2401,15 @@ void draw_dialog(Canvas &canvas) noexcept {
         }
         return;
     }
+    if (delete_confirm && delete_repo) {
+        text(canvas, x + 48, y + 44, "Remove this repo?", 5, white);
+        if (cursor < payload_row_count && payload_rows[cursor].kind == RowKind::user)
+            text(canvas, x + 48, y + 120, user_repos[payload_rows[cursor].index], 3, soft, w - 96);
+        text(canvas, x + 48, y + 180, "It is taken off your list. Payload files on your drives are kept.", 2, muted, w - 96);
+        const unsigned next = button(x + 48, 260, Glyph::cross, "Remove", true);
+        button(next, 220, Glyph::circle, "Back", false);
+        return;
+    }
     if (delete_confirm) {
         const auto *entry = selected_entry();
         text(canvas, x + 48, y + 44, "Delete for good?", 5, white);
@@ -2082,14 +2422,18 @@ void draw_dialog(Canvas &canvas) noexcept {
         return;
     }
     if (typing != Typing::none) {
-        text(canvas, x + 48, y + 36, typing == Typing::rename ? "Rename" : "New folder name", 5, white);
+        text(canvas, x + 48, y + 36, typing == Typing::rename ? "Rename" : typing == Typing::repo ?
+             "Add a GitHub repo" : "New folder name", 5, white);
+        if (typing == Typing::repo) text(canvas, x + 600, y + 52, "owner/name", 3, muted);
         panel(canvas, x + 48, y + 108, w - 96, 76, 16, light, surface);
         text(canvas, x + 76, y + 132, typed[0] ? typed : " ", 4, white, w - 160);
         char strip[16];
         for (int k = -5; k <= 5; ++k) {
-            const unsigned index = (type_cursor + name_alphabet_size + static_cast<unsigned>(k + 5) - 5) % name_alphabet_size;
+            const unsigned size = typing_alphabet_size();
+            const unsigned index = (type_cursor + size + static_cast<unsigned>(k + 5) - 5) % size;
             const unsigned cx = x + 48 + static_cast<unsigned>(k + 5) * 64;
-            snprintf(strip, sizeof(strip), "%c", name_alphabet[index] == ' ' ? '_' : name_alphabet[index]);
+            const char letter = typing_alphabet()[index];
+            snprintf(strip, sizeof(strip), "%c", letter == ' ' ? '_' : letter);
             if (!k) rounded(canvas, cx, y + 210, 56, 56, 12, white);
             text(canvas, cx + 16, y + 224, strip, 4, k ? muted : bg);
         }
@@ -2148,6 +2492,7 @@ void draw(Canvas &canvas) noexcept {
     case files: draw_files(canvas); break;
     case queue_page: draw_queue(canvas); break;
     case storage_page: draw_storage(canvas); break;
+    case payloads_page: draw_payloads(canvas); break;
     default: draw_settings(canvas); break;
     }
     draw_header(canvas);
@@ -2163,6 +2508,8 @@ void draw(Canvas &canvas) noexcept {
                                            face(Glyph::square, "Move up"), face(Glyph::triangle, "Remove")};
     static constexpr Hint storage_hints[] = {key("Up Down", "Drive"), face(Glyph::cross, "Analyze"),
                                              face(Glyph::circle, "Stop"), face(Glyph::square, "Open in Files")};
+    static constexpr Hint payload_hints[] = {face(Glyph::cross, "Send / remove"), face(Glyph::square, "Port"),
+                                             face(Glyph::triangle, "Add repo"), key("Options", "Look again")};
     static constexpr Hint settings_hints[] = {key("Up Down", "Choose"), face(Glyph::cross, "Change"), key("Left Right", "Adjust")};
     static constexpr Hint dialog_hints[] = {face(Glyph::cross, "Confirm"), face(Glyph::circle, "Back")};
     const bool dialog = confirm || search || menu || delete_confirm || typing != Typing::none;
@@ -2173,6 +2520,7 @@ void draw(Canvas &canvas) noexcept {
     case files: draw_footer(canvas, file_hints, 6); break;
     case queue_page: draw_footer(canvas, queue_hints, 4); break;
     case storage_page: draw_footer(canvas, storage_hints, 4); break;
+    case payloads_page: draw_footer(canvas, payload_hints, 4); break;
     default: draw_footer(canvas, settings_hints, 3); break;
     }
     draw_message(canvas);
@@ -2194,6 +2542,9 @@ int main() {
     logging = saved.logging;
     log_open(logging ? log_file : nullptr);
     log_line("DriveManager 0.2.0 started");
+    mkdir(payload_folder, 0700);
+    ftp_enabled = saved.ftp;
+    if (ftp_enabled) apply_ftp();
     request_scan();
     pthread_t thread{};
     worker_ready = pthread_create(&thread, nullptr, worker, nullptr) == 0;

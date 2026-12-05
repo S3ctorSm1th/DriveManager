@@ -52,6 +52,13 @@ for name, size in (("Trip.mkv", 4_200_000_000), ("Clip.mp4", 900_000_000)):
 (usb / "Screenshots").mkdir()
 for i in range(6):
     (usb / "Screenshots" / f"shot{i}.png").write_bytes(b"x" * 300_000)
+payloads = usb / "payloads"
+payloads.mkdir()
+for name, size in (("elfldr.elf", 120_000), ("ftpsrv-v0.22.elf", 210_000), ("kstuff-ng.elf", 96_000),
+                   ("my-test-payload.elf", 40_000)):
+    (payloads / name).write_bytes(b"\x7fELF" + b"\0" * (size - 4))
+(fixture / "download0" / "DriveManager").mkdir(parents=True)
+(fixture / "download0" / "DriveManager" / "repos.txt").write_text("someone/my-favourite-payload\n")
 PY
 
 # SANITIZE=1 builds with AddressSanitizer and UBSan (uses the default c++ toolchain).
@@ -67,7 +74,7 @@ fi
   "$root/tests/render_host.cpp" "$root/native/src/demo_renderer.cpp" \
   "$root/native/src/storage.cpp" "$root/native/src/artwork.cpp" "$root/native/src/analyzer.cpp" \
   "$root/native/src/fileio.cpp" "$root/native/src/fileops.cpp" "$root/native/src/package_info.cpp" \
-  "$root/native/src/prefs.cpp" \
+  "$root/native/src/prefs.cpp" "$root/native/src/payloads.cpp" "$root/native/src/ftp.cpp" \
   "$build/main.o" "$build/cJSON.o" -lpthread -o "$build/render-host"
 (cd "$build" && ./render-host "$script" "$out")
 python3 -I - "$out" <<'PY'
