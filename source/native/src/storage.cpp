@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "storage.hpp"
+#include "syslib.hpp"
 #include "cJSON.h"
 #ifdef DM_NATIVE_NTFS
 #include "ntfs.h"
@@ -95,7 +96,19 @@ bool child_path(const char *parent, const char *name, char (&path)[path_size]) n
 bool volume(const char *path, Storage &result, bool exact_mount) noexcept {
     result = {};
     struct statfs stats{};
+#ifdef __PROSPERO__
+    // statfs lives in libkernel_sys, which a homebrew title may not be allowed to load, so it
+    // is looked up at run time. Without it, drives show no size but the app still starts.
+    using StatfsFunction = int (*)(const char *, struct statfs *);
+    static const StatfsFunction statfs_function = [] {
+        void *found = system_symbol("libkernel.sprx", "statfs");
+        if (!found) found = system_symbol("libkernel_sys.sprx", "statfs");
+        return reinterpret_cast<StatfsFunction>(found);
+    }();
+    if (!statfs_function || statfs_function(path, &stats) != 0 || stats.f_bsize == 0 ||
+#else
     if (statfs(path, &stats) != 0 || stats.f_bsize == 0 ||
+#endif
         stats.f_blocks <= 0)
         return false;
 #if defined(__linux__)
@@ -159,7 +172,6 @@ void list(const char *path, Order order, Listing &result) noexcept {
     if (fd.value < 0) { result.error = errno; return; }
     DIR *directory = fdopendir(fd.value);
     if (!directory) { result.error = errno; return; }
-    const int directory_fd = fd.value;
     fd.value = -1;
     for (;;) {
         errno = 0;
@@ -167,7 +179,8 @@ void list(const char *path, Order order, Listing &result) noexcept {
         if (!item) { result.error = errno; break; }
         if (!valid_name(item->d_name)) continue;
         struct stat info{};
-        if (fstatat(directory_fd, item->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0) {
+        char item_path[path_size];
+        if (!child_path(path, item->d_name, item_path) || lstat(item_path, &info) != 0) {
             ++result.skipped;
             continue;
         }
@@ -249,8 +262,12 @@ CopyReport copy_file(const char *source, const char *destination_folder, const c
     report.total = static_cast<std::uint64_t>(before.st_size);
     Descriptor directory{open(destination_folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
     if (directory.value < 0) { report.error = errno; return report; }
+    // Path-based calls throughout: the *at() calls live in libkernel_sys, which a homebrew
+    // title may not be allowed to load.
+    char final_path[path_size];
+    if (!child_path(destination_folder, name, final_path)) { report.error = ENAMETOOLONG; return report; }
     struct stat existing{};
-    if (fstatat(directory.value, name, &existing, AT_SYMLINK_NOFOLLOW) == 0) {
+    if (lstat(final_path, &existing) == 0) {
         report.error = EEXIST;
         return report;
     }
@@ -259,11 +276,12 @@ CopyReport copy_file(const char *source, const char *destination_folder, const c
     if (!volume(destination_folder, space)) { report.error = EIO; return report; }
     if (report.total > space.available) { report.error = ENOSPC; return report; }
 
-    char temporary[64];
+    char temporary[64], temporary_path[path_size];
     int target = -1;
     for (unsigned attempt = 0; attempt < 64; ++attempt) {
         snprintf(temporary, sizeof(temporary), ".drivemanager-%d-%u.part", getpid(), attempt);
-        target = openat(directory.value, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (!child_path(destination_folder, temporary, temporary_path)) { errno = ENAMETOOLONG; break; }
+        target = open(temporary_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (target >= 0 || errno != EEXIST) break;
     }
     if (target < 0) { report.error = errno; return report; }
@@ -308,11 +326,12 @@ CopyReport copy_file(const char *source, const char *destination_folder, const c
     if (!report.error && notify(observe, report, context)) report.error = ECANCELED;
     bool committed = false;
     if (!report.error) {
-        if (linkat(directory.value, temporary, directory.value, name, 0) == 0)
-            committed = true;
+        // No link() in libkernel: check again for a clash, then rename into place.
+        if (lstat(final_path, &existing) == 0) report.error = EEXIST;
+        else if (rename(temporary_path, final_path) == 0) committed = true;
         else report.error = errno;
     }
-    if (unlinkat(directory.value, temporary, 0) != 0 && !report.error)
+    if (!committed && unlink(temporary_path) != 0 && !report.error)
         report.error = errno;
     if (!report.error && fsync(directory.value) != 0) report.error = errno;
     report.state = !report.error ? CopyState::complete :

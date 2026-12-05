@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2 · fewer start-up requirements
+
+- **The app no longer needs two system libraries to start.** 0.1.1 to 0.2.1 linked `libSceAppInstUtil` (the system package installer) and `libkernel_sys` directly, so both had to load before the app could run. The native example this app is built on is reported to start on 12.70 without either. Refusing either one gives "Can't start the game or app".
+  - The installer is now looked up when an install or uninstall starts (`native/src/syslib.cpp`). If the console refuses it, that action fails with an error and the rest of the app still works.
+  - Folder listing, copy and delete now use plain path calls from `libkernel` instead of `openat`/`fstatat`/`unlinkat`/`linkat`. Drive sizes come from `statfs`, which is looked up at run time; without it, drives show no size.
+  - `scripts/check-imports.py` now also fails the build if `libkernel_sys` or `libSceAppInstUtil` become start-up requirements again.
+- `param.json`: `sdkVersion` and `requiredSystemSoftwareVersion` are 0, as in the validated example. Version 01.002.002.
+
 ## 0.2.1 · starts on the console
 
 - **Fixed: the app installed but would not start** (as a `.pkg` or through ShadowMountPlus). The app called C library functions that the bundled `sce_module/libc.prx` does not provide: `opendir`/`readdir`/`closedir`, `strcasestr`, `random`/`srandom`, `gmtime_r`, `inet_pton`/`inet_ntop` and the `stdout`/`stderr` streams. The console refuses to start a title with an import it cannot resolve. These are now built into `eboot.bin` (`native/src/ps5_runtime.c`) or replaced.

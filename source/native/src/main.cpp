@@ -1477,7 +1477,7 @@ void draw_footer(Canvas &canvas, const Hint *hints, unsigned count) noexcept {
         // Only when it fits beside the hints; the Storage tab always shows it.
         if (x + text_width(strlen(free_text), 3) <= 1640) text_right(canvas, 1640, 1029, free_text, 3, soft);
     }
-    text_right(canvas, 1824, 1031, "BUILD 0.2.1", 2, muted);
+    text_right(canvas, 1824, 1031, "BUILD 0.2.2", 2, muted);
 }
 
 void draw_message(Canvas &canvas) noexcept {
@@ -2794,7 +2794,7 @@ int main() {
     grid = saved.grid;
     logging = saved.logging;
     log_open(logging ? log_file : nullptr);
-    log_line("DriveManager 0.2.1 started");
+    log_line("DriveManager 0.2.2 started");
     mkdir(payload_folder, 0700);
     ftp_enabled = saved.ftp;
     if (ftp_enabled) apply_ftp();

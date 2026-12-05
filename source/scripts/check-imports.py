@@ -11,8 +11,10 @@ usage: check-imports.py <eboot.elf> <api-surface.txt>
 import base64, hashlib, subprocess, sys
 
 KEY = bytes.fromhex("518D64A635DED8C1E6B039B1C3E55230")
-# Libraries an app may not load, or that this build does not ship a replacement for.
-FORBIDDEN_LIBRARIES = {"libScePosixForWebKit.prx"}
+# Libraries an app may not load, or that this build does not ship a replacement for. The
+# validated native example needs neither libkernel_sys nor the system installer; DriveManager
+# looks those functions up at run time (src/syslib.cpp) so a refusal cannot stop it starting.
+FORBIDDEN_LIBRARIES = {"libScePosixForWebKit.prx", "libkernel_sys.prx", "libSceAppInstUtil.prx"}
 
 
 def nid(name):

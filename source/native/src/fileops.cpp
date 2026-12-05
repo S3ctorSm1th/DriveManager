@@ -19,25 +19,26 @@ bool valid(const char *name) noexcept {
 }
 
 // Removes a tree without following symbolic links. depth guards against runaway nesting.
-int remove_tree(int parent, const char *name, unsigned depth) noexcept {
+// Works on paths: the *at() calls live in libkernel_sys, which a homebrew title may not load.
+int remove_tree(const char *path, unsigned depth) noexcept {
     struct stat info{};
-    if (fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) != 0) return errno;
-    if (!S_ISDIR(info.st_mode)) return unlinkat(parent, name, 0) == 0 ? 0 : errno;
+    if (lstat(path, &info) != 0) return errno;
+    if (!S_ISDIR(info.st_mode)) return unlink(path) == 0 ? 0 : errno;
     if (depth > 64) return ELOOP;
-    const int fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return errno;
-    DIR *dir = fdopendir(fd);
-    if (!dir) { const int e = errno; close(fd); return e; }
+    DIR *dir = opendir(path);
+    if (!dir) return errno;
     int result = 0;
     while (const dirent *item = readdir(dir)) {
         if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
-        result = remove_tree(fd, item->d_name, depth + 1); // fdopendir keeps fd as the listing's descriptor.
+        char child[path_size];
+        if (!child_path(path, item->d_name, child)) { result = ENAMETOOLONG; break; }
+        result = remove_tree(child, depth + 1);
         if (result) break;
         rewinddir(dir); // The listing changed; start over until the folder is empty.
     }
     closedir(dir);
     if (result) return result;
-    return unlinkat(parent, name, AT_REMOVEDIR) == 0 ? 0 : errno;
+    return rmdir(path) == 0 ? 0 : errno;
 }
 } // namespace
 
@@ -54,11 +55,9 @@ int rename_entry(const char *folder, const char *from, const char *to) noexcept 
 int remove_entry(const char *folder, const char *name) noexcept {
     if (ntfs_path(folder)) return EROFS;
     if (!valid(name)) return EINVAL;
-    const int fd = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (fd < 0) return errno;
-    const int result = remove_tree(fd, name, 0);
-    close(fd);
-    return result;
+    char path[path_size];
+    if (!child_path(folder, name, path)) return ENAMETOOLONG;
+    return remove_tree(path, 0);
 }
 
 int make_folder(const char *folder, const char *name) noexcept {

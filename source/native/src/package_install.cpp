@@ -5,6 +5,7 @@
 #ifdef DM_PACKAGE_INSTALL
 #include "fileio.hpp"
 #include "storage.hpp"
+#include "syslib.hpp"
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -26,9 +27,36 @@ struct Metadata {
 struct PackageInfo { char id[48]; int type, platform; };
 struct Playgo { alignas(8) char data[0x2700]; };
 static_assert(sizeof(Metadata)==0x38 && sizeof(PackageInfo)==56);
+#ifdef __PROSPERO__
+// The system installer library is looked up when first needed rather than linked: if the
+// console refuses to load it for this title, installs fail with an error but the app starts.
+using InstallerInit=int (*)();
+using InstallerInstall=int (*)(const Metadata *, PackageInfo *, Playgo *);
+using InstallerUninstall=int (*)(const char *);
+struct Installer { InstallerInit init; InstallerInstall install; InstallerUninstall uninstall; };
+const Installer &installer() {
+    static const Installer functions=[] {
+        const char *module="/system/common/lib/libSceAppInstUtil.sprx";
+        Installer result{};
+        result.init=reinterpret_cast<InstallerInit>(drive::system_symbol(module,"sceAppInstUtilInitialize"));
+        result.install=reinterpret_cast<InstallerInstall>(drive::system_symbol(module,"sceAppInstUtilInstallByPackage"));
+        result.uninstall=reinterpret_cast<InstallerUninstall>(drive::system_symbol(module,"sceAppInstUtilAppUnInstall"));
+        return result;
+    }();
+    return functions;
+}
+int sceAppInstUtilInitialize() { return installer().init ? installer().init() : ENOSYS; }
+int sceAppInstUtilInstallByPackage(const Metadata *meta, PackageInfo *info, Playgo *playgo) {
+    return installer().install ? installer().install(meta,info,playgo) : ENOSYS;
+}
+int sceAppInstUtilAppUnInstall(const char *title_id) {
+    return installer().uninstall ? installer().uninstall(title_id) : ENOSYS;
+}
+#else
 extern "C" int sceAppInstUtilInitialize();
 extern "C" int sceAppInstUtilInstallByPackage(const Metadata *, PackageInfo *, Playgo *);
 extern "C" int sceAppInstUtilAppUnInstall(const char *title_id);
+#endif
 
 struct Source { char path[drive::path_size]; struct stat original; };
 Source sources[20]{};

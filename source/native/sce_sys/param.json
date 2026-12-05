@@ -10,7 +10,7 @@
   "conceptId": "99999",
   "contentBadgeType": 1,
   "contentId": "UP9000-PPSA98847_00-DRIVEMANAGER0001",
-  "contentVersion": "01.002.001",
+  "contentVersion": "01.002.002",
   "downloadDataSize": 1024,
   "gameIntent": {
     "permittedIntents": [
@@ -31,8 +31,8 @@
     "loudnessSnd0": "-28.00",
     "toolVersion": "2.00"
   },
-  "requiredSystemSoftwareVersion": "0x0100000000000000",
-  "sdkVersion": "0x0100000000000000",
+  "requiredSystemSoftwareVersion": "0x0000000000000000",
+  "sdkVersion": "0x0000000000000000",
   "titleId": "PPSA98847",
   "versionFileUri": ""
 }
