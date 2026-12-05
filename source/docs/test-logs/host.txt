@@ -1,0 +1,30 @@
+PASS safe child path
+PASS path traversal rejected
+PASS listing, folder metadata and extension classification
+PASS 64-bit sizes and descending order
+PASS missing folder status
+PASS directory limit surfaced
+PASS filesystem capacity and availability
+PASS valid localized metadata
+PASS artwork fallback selection
+PASS bounded PNG decoder
+PASS image release and bad image
+PASS malformed metadata rejected
+PASS oversized metadata rejected
+PASS file copy and measured observer
+PASS full 12 MiB copy matches the original byte for byte
+PASS duplicate destination preserved
+PASS symlink source blocked
+PASS symlink destination blocked
+PASS destination traversal blocked
+PASS cancel removes unpublished partial output
+PASS concurrent destination creation preserved
+PASS temporary file removed
+PASS temporary file removed
+PASS copy check confirms identical bytes
+PASS copy check reports a changed byte and keeps the file
+PASS copy check reports a size mismatch
+PASS canceled copy check keeps the saved copy
+PASS copy check missing copy status
+PASS zero-length copy
+PASS missing source status

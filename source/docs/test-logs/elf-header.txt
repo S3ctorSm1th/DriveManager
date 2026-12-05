@@ -1,0 +1,4 @@
+  Class:                             ELF64
+  OS/ABI:                            UNIX - FreeBSD
+  Type:                              OS Specific: (fe10)
+  Machine:                           Advanced Micro Devices X86-64

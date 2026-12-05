@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Render the real native UI on the host against a fixture library and save PNG frames.
+# usage: scripts/render-host.sh <script> <output-dir>
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+script=$(realpath "$1")
+mkdir -p "$2"
+out=$(realpath "$2")
+build=$(mktemp -d)
+trap 'rm -rf -- "$build"' EXIT
+fixture="$build/fixture"
+
+python3 -I - "$root" "$fixture" <<'PY'
+import json, os, sys
+from pathlib import Path
+from PIL import Image
+root, fixture = Path(sys.argv[1]), Path(sys.argv[2])
+assets = root / "preview" / "assets"
+(fixture / "app0" / "assets").mkdir(parents=True)
+(fixture / "app0" / "assets" / "fallback.png").write_bytes((root / "native/assets/fallback.png").read_bytes())
+(fixture / "download0").mkdir()
+usb = fixture / "mnt" / "usb0"
+def game(name, title_id, version, art=None):
+    system = usb / name / "sce_sys"
+    system.mkdir(parents=True)
+    (system / "param.json").write_text(json.dumps({
+        "titleId": title_id, "contentVersion": version, "requiredSystemSoftwareVersion": "0x0750000000000000",
+        "localizedParameters": {"defaultLanguage": "en-US", "en-US": {"titleName": name}}}))
+    if art:
+        image = Image.open(assets / art).convert("RGB")
+        image.save(system / "pic0.png")
+        side = min(image.size)
+        image.crop(((image.width - side) // 2, 0, (image.width + side) // 2, side)).resize((512, 512)).save(system / "icon0.png")
+game("Aster Veil", "PPSA99101", "01.004.000", "aster.webp")
+game("North Arc", "PPSA99103", "02.000.000", "north.webp")
+game("Vesper Tide", "PPSA99104", "01.000.000")
+def sparse(name, size):
+    with open(usb / name, "wb") as handle:
+        handle.truncate(size)
+sparse("Ochre Signal.pkg", 22_400_000_000)
+sparse("Harbor Lights.pkg", 1_500_000_000)
+(usb / "Readme.txt").write_text("Fixture drive for host rendering.\n" * 120)
+PY
+
+# SANITIZE=1 builds with AddressSanitizer and UBSan (uses the default c++ toolchain).
+cxx=clang++ cc=clang san=()
+if [[ ${SANITIZE:-0} == 1 ]]; then
+  cxx=c++ cc=cc san=(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
+fi
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-function "${san[@]}" -I "$root/native/src" \
+  -DDM_VOLUME_ROOT="\"$fixture\"" -DDM_EXACT_USB_MOUNT=0 -Dmain=dm_app_main \
+  -c "$root/native/src/main.cpp" -o "$build/main.o"
+"$cc" -std=c11 -O2 "${san[@]}" -c "$root/native/src/cJSON.c" -o "$build/cJSON.o"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-function "${san[@]}" -I "$root/native/src" \
+  "$root/tests/render_host.cpp" "$root/native/src/demo_renderer.cpp" \
+  "$root/native/src/storage.cpp" "$root/native/src/artwork.cpp" \
+  "$build/main.o" "$build/cJSON.o" -lpthread -o "$build/render-host"
+(cd "$build" && ./render-host "$script" "$out")
+python3 -I - "$out" <<'PY'
+import sys
+from pathlib import Path
+from PIL import Image
+for ppm in sorted(Path(sys.argv[1]).glob("*.ppm")):
+    Image.open(ppm).save(ppm.with_suffix(".png"))
+    ppm.unlink()
+PY

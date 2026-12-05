@@ -1,0 +1,28 @@
+# Feature checklist
+
+**Native built** means included in the compiled PS5 development title. Linux tests cover the storage library independently. Every PS5 runtime feature still needs hardware validation.
+
+| Capability | Native built | Desktop preview and evidence |
+| --- | --- | --- |
+| Controller-first sections | Five L1/R1 tabs plus Settings | Native screens rendered on the host with scripted controller input. Desktop preview keeps its seven sections. Physical controller pending. |
+| Mounted storage detection and actual capacity | Path probes and 64-bit `statfs` | Sample drives clearly labeled. Browser local paths expose files and byte counts. |
+| FAT32, exFAT, NTFS, 8 TB, GPT, MBR | OS-mounted paths only | Research documented. Specific disk formats and partition access pending on console. |
+| Multi-drive browsing | Exposed USB mount paths, application resources and private data | Fixture folder navigation tested. |
+| Directory search, sort and large entries | Prefix-independent substring search, name/size sort, bounded directory listing | Search, sort, navigation, 64-bit sizes and bounded listing verified across the host and preview suites. |
+| File copy | App-private destination, real bytes, no overwrite, cancellation, session queue | Linux copy tests. The desktop sequence is a sample visualization. |
+| Rename and drive eject | Unavailable | Original drives are read-only in the application. No raw device or eject API used. |
+| Folder game metadata | `param.json` with localized title, title ID, content version and required firmware field | Valid and malformed metadata tested. No SFO or proprietary embedded data parser. |
+| PKG file discovery | Filename candidates with file size | Suffix discovery only. No package validation or installation eligibility inference. |
+| Local cover art and backgrounds | PNG with bounded decode, current selection cached in memory | Local PNG loading, offline artwork and fallback. PS5 DDS/embedded extraction pending. |
+| Grid and list Game Library | Yes | Both views tested in Chromium. |
+| Multi-selection | Individual native files can be queued | Sample batch selection and queueing tested. Native batch selection pending. |
+| Real copy telemetry | Bytes, percentage, current and average speed, ETA estimate, elapsed, copy-check progress | Measurements from the C++ copy routine. Desktop sample timelines are simulated and labeled. |
+| Queue | Start, cancel at chunk boundaries, move waiting items up, remove waiting items, per-job progress and aggregate remaining | Sample start, cancellation and record generation tested. |
+| Installation and installation history | File copies only. Finished, canceled and failed copies show on Home and in Queue. No installation API. | No install controls or results are synthesized. |
+| Storage analytics | Mounted capacity/free, used space split into packages and other files in the scanned folder plus the rest of the drive, biggest packages | Sample comparisons and local largest files. Recursive per-category totals and persistent throughput analytics pending. |
+| Settings | Copy check, keep free space, sort order, library view (session only) | Copy check covered by host tests. |
+| Safe external drive handling | Read-only storage browser. No formatting, erasure, external writes or raw USB actions. | Local import is read-only. |
+| 1080p/4K | 1080p target compiled. Native 4K pending. | Browser layout checked at 390×844, 1920×1080 and 3840×2160. |
+| Runtime offline | Native source has no network requests | Embedded browser resources and zero network requests in tests. |
+| Native development artifact | Built and inspected | Native ELF and development title folder included. |
+| Installable PKG | `scripts/build-pkg.sh` packs the title with MkPFS.CSharp | Untested on hardware. The folder route through ShadowMountPlus is the tested one. |

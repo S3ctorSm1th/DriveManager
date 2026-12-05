@@ -58,6 +58,8 @@ When reporting a hardware test, include the PS5 firmware, DriveManager version, 
 
 ## Build from source
 
+The source code is in [`source/`](source/). To make an installable package, see `source/docs/BUILD_AND_INSTALL.md` and `source/scripts/build-pkg.sh`.
+
 From the DriveManager source root on Linux or Ubuntu under WSL2, run:
 
 ```bash

@@ -1,0 +1,166 @@
+Presentation assets validated: /workspace/work/DriveManager-PS5/native/sce_sys
+In file included from /workspace/work/DriveManager-PS5/native/src/artwork.cpp:20:
+/workspace/work/DriveManager-PS5/native/src/stb_image.h:1070:12: warning: unused function 'stbi__addints_valid' [-Wunused-function]
+ 1070 | static int stbi__addints_valid(int a, int b)
+      |            ^~~~~~~~~~~~~~~~~~~
+/workspace/work/DriveManager-PS5/native/src/stb_image.h:1078:12: warning: unused function 'stbi__mul2shorts_valid' [-Wunused-function]
+ 1078 | static int stbi__mul2shorts_valid(int a, int b)
+      |            ^~~~~~~~~~~~~~~~~~~~~~
+2 warnings generated.
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:9: warning: due to lvalue conversion of the controlling expression, association of type 'volatile float' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+  607 |     if (isnan(d) || isinf(d))
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:114:2: note: expanded from macro 'isnan'
+  114 |         __fp_type_select(x, __inline_isnanf, __inline_isnan, __inline_isnanl)
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:86:14: note: expanded from macro '__fp_type_select'
+   86 |     volatile float: f(x),                                               \
+      |              ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:9: warning: due to lvalue conversion of the controlling expression, association of type 'volatile double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:114:2: note: expanded from macro 'isnan'
+  114 |         __fp_type_select(x, __inline_isnanf, __inline_isnan, __inline_isnanl)
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:87:14: note: expanded from macro '__fp_type_select'
+   87 |     volatile double: d(x),                                              \
+      |              ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:9: warning: due to lvalue conversion of the controlling expression, association of type 'volatile long double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:114:2: note: expanded from macro 'isnan'
+  114 |         __fp_type_select(x, __inline_isnanf, __inline_isnan, __inline_isnanl)
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:88:14: note: expanded from macro '__fp_type_select'
+   88 |     volatile long double: ld(x),                                        \
+      |              ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:9: warning: due to lvalue conversion of the controlling expression, association of type 'const volatile float' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:114:2: note: expanded from macro 'isnan'
+  114 |         __fp_type_select(x, __inline_isnanf, __inline_isnan, __inline_isnanl)
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:89:20: note: expanded from macro '__fp_type_select'
+   89 |     volatile const float: f(x),                                         \
+      |                    ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:9: warning: due to lvalue conversion of the controlling expression, association of type 'const volatile double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:114:2: note: expanded from macro 'isnan'
+  114 |         __fp_type_select(x, __inline_isnanf, __inline_isnan, __inline_isnanl)
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:90:20: note: expanded from macro '__fp_type_select'
+   90 |     volatile const double: d(x),                                        \
+      |                    ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:9: warning: due to lvalue conversion of the controlling expression, association of type 'const volatile long double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:114:2: note: expanded from macro 'isnan'
+  114 |         __fp_type_select(x, __inline_isnanf, __inline_isnan, __inline_isnanl)
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:91:20: note: expanded from macro '__fp_type_select'
+   91 |     volatile const long double: ld(x),                                  \
+      |                    ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:9: warning: due to lvalue conversion of the controlling expression, association of type 'const float' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:114:2: note: expanded from macro 'isnan'
+  114 |         __fp_type_select(x, __inline_isnanf, __inline_isnan, __inline_isnanl)
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:92:11: note: expanded from macro '__fp_type_select'
+   92 |     const float: f(x),                                                  \
+      |           ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:9: warning: due to lvalue conversion of the controlling expression, association of type 'const double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:114:2: note: expanded from macro 'isnan'
+  114 |         __fp_type_select(x, __inline_isnanf, __inline_isnan, __inline_isnanl)
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:93:11: note: expanded from macro '__fp_type_select'
+   93 |     const double: d(x),                                                 \
+      |           ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:9: warning: due to lvalue conversion of the controlling expression, association of type 'const long double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:114:2: note: expanded from macro 'isnan'
+  114 |         __fp_type_select(x, __inline_isnanf, __inline_isnan, __inline_isnanl)
+      |         ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:94:11: note: expanded from macro '__fp_type_select'
+   94 |     const long double: ld(x))
+      |           ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:21: warning: due to lvalue conversion of the controlling expression, association of type 'volatile float' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+  607 |     if (isnan(d) || isinf(d))
+      |                     ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:112:18: note: expanded from macro 'isinf'
+  112 | #define isinf(x) __fp_type_select(x, __isinff, __isinf, __isinfl)
+      |                  ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:86:14: note: expanded from macro '__fp_type_select'
+   86 |     volatile float: f(x),                                               \
+      |              ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:21: warning: due to lvalue conversion of the controlling expression, association of type 'volatile double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:112:18: note: expanded from macro 'isinf'
+  112 | #define isinf(x) __fp_type_select(x, __isinff, __isinf, __isinfl)
+      |                  ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:87:14: note: expanded from macro '__fp_type_select'
+   87 |     volatile double: d(x),                                              \
+      |              ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:21: warning: due to lvalue conversion of the controlling expression, association of type 'volatile long double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:112:18: note: expanded from macro 'isinf'
+  112 | #define isinf(x) __fp_type_select(x, __isinff, __isinf, __isinfl)
+      |                  ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:88:14: note: expanded from macro '__fp_type_select'
+   88 |     volatile long double: ld(x),                                        \
+      |              ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:21: warning: due to lvalue conversion of the controlling expression, association of type 'const volatile float' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:112:18: note: expanded from macro 'isinf'
+  112 | #define isinf(x) __fp_type_select(x, __isinff, __isinf, __isinfl)
+      |                  ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:89:20: note: expanded from macro '__fp_type_select'
+   89 |     volatile const float: f(x),                                         \
+      |                    ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:21: warning: due to lvalue conversion of the controlling expression, association of type 'const volatile double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:112:18: note: expanded from macro 'isinf'
+  112 | #define isinf(x) __fp_type_select(x, __isinff, __isinf, __isinfl)
+      |                  ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:90:20: note: expanded from macro '__fp_type_select'
+   90 |     volatile const double: d(x),                                        \
+      |                    ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:21: warning: due to lvalue conversion of the controlling expression, association of type 'const volatile long double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:112:18: note: expanded from macro 'isinf'
+  112 | #define isinf(x) __fp_type_select(x, __isinff, __isinf, __isinfl)
+      |                  ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:91:20: note: expanded from macro '__fp_type_select'
+   91 |     volatile const long double: ld(x),                                  \
+      |                    ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:21: warning: due to lvalue conversion of the controlling expression, association of type 'const float' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:112:18: note: expanded from macro 'isinf'
+  112 | #define isinf(x) __fp_type_select(x, __isinff, __isinf, __isinfl)
+      |                  ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:92:11: note: expanded from macro '__fp_type_select'
+   92 |     const float: f(x),                                                  \
+      |           ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:21: warning: due to lvalue conversion of the controlling expression, association of type 'const double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:112:18: note: expanded from macro 'isinf'
+  112 | #define isinf(x) __fp_type_select(x, __isinff, __isinf, __isinfl)
+      |                  ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:93:11: note: expanded from macro '__fp_type_select'
+   93 |     const double: d(x),                                                 \
+      |           ^
+/workspace/work/DriveManager-PS5/native/src/cJSON.c:607:21: warning: due to lvalue conversion of the controlling expression, association of type 'const long double' will never be selected because it is qualified [-Wunreachable-code-generic-assoc]
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:112:18: note: expanded from macro 'isinf'
+  112 | #define isinf(x) __fp_type_select(x, __isinff, __isinf, __isinfl)
+      |                  ^
+/workspace/work/DriveManager-PS5/native/.deps/native/ps5-payload-sdk/target/include/math.h:94:11: note: expanded from macro '__fp_type_select'
+   94 |     const long double: ld(x))
+      |           ^
+18 warnings generated.
+wrote 227936 bytes: /workspace/work/DriveManager-PS5/native/build/eboot.elf
+sha256 5b320fcbffa8ee83ed6f745a85577a809b48b2fab4492d92f0460104603601c7
+wrote 175184 bytes: /workspace/work/DriveManager-PS5/native/dist/PPSA98847/eboot.bin
+sha256 854f6d106a4d7a8e9eaf13c64c69969841a586ec69ebe9ec771987ed96144f08
+libc.prx: OK
+file: libc.prx
+container: signed, plaintext
+segments: 12
+authority: 0x3100000000000002
+program type: 0x0000000000000001
+app version: 0x0000000000000000
+firmware version: 0x0000000000000000
+digest: 8ee6e124993e1af26420cb455890fd002f5d6c7e78883c860ce45734e7d002bb
+integrity: valid
+file: eboot.bin
+container: signed, plaintext
+segments: 12
+authority: 0x3100000000000002
+program type: 0x0000000000000001
+app version: 0x0000000000000000
+firmware version: 0x0000000000000000
+digest: 8791de85f149740d77c98012f76d2d59ef3c5b529d6bedfcf61a621a1859bff3
+integrity: valid
+Build complete.
+App folder: /workspace/work/DriveManager-PS5/native/dist/PPSA98847
+EXIT 0

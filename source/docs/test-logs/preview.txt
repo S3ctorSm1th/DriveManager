@@ -1,0 +1,6 @@
+PASS offline dashboard, sample label and embedded artwork
+PASS keyboard sections, directional focus, batch select and sample cancellation
+PASS search, view switching, local title detail and Escape
+PASS sample history and storage analytics
+PASS browser folder import, real metadata, PNG blob, escaped filenames, and known capacity limitation
+PASS three viewport widths, no uncaught page errors or network requests

@@ -1,0 +1,164 @@
+--- a/libntfs-3g/acls.c
++++ b/libntfs-3g/acls.c
+@@ -4581,7 +4581,6 @@
+ 	struct MAPPING *firstmapping;
+ 	struct MAPPING *lastmapping;
+ 	struct MAPPING *mapping;
+-	struct passwd *pwd;
+ 	SID *sid;
+ 	int uid;
+ 
+@@ -4593,11 +4592,8 @@
+ 		else {
+ 			uid = 0;
+ 			if (item->uidstr[0]) {
+-				pwd = getpwnam(item->uidstr);
+-				if (pwd)
+-					uid = pwd->pw_uid;
+-				else
+-					ntfs_log_early_error("Invalid user \"%s\"\n",
++				/* The console has no Unix user database. */
++				ntfs_log_early_error("Invalid user \"%s\"\n",
+ 						item->uidstr);
+ 			}
+ 		}
+@@ -4679,11 +4675,8 @@
+ 			else {
+ 				gid = 0;
+ 				if (item->gidstr[0]) {
+-					grp = getgrnam(item->gidstr);
+-					if (grp)
+-						gid = grp->gr_gid;
+-					else
+-						ntfs_log_early_error("Invalid group \"%s\"\n",
++					/* The console has no Unix group database. */
++					ntfs_log_early_error("Invalid group \"%s\"\n",
+ 							item->gidstr);
+ 				}
+ 			}
+--- a/libntfs-3g/security.c
++++ b/libntfs-3g/security.c
+@@ -4110,94 +4110,27 @@
+  *	Returns 0 if OK, -1 (and errno set) if error
+  */
+ 
+-static int link_single_group(struct MAPPING *usermapping, struct passwd *user,
+-			gid_t gid)
+-{
+-	struct group *group;
+-	char **grmem;
+-	int grcnt;
+-	gid_t *groups;
+-	int res;
+-
+-	res = 0;
+-	group = getgrgid(gid);
+-	if (group && group->gr_mem) {
+-		grcnt = usermapping->grcnt;
+-		groups = usermapping->groups;
+-		grmem = group->gr_mem;
+-		while (*grmem && strcmp(user->pw_name, *grmem))
+-			grmem++;
+-		if (*grmem) {
+-			if (!grcnt)
+-				groups = (gid_t*)malloc(sizeof(gid_t));
+-			else
+-				groups = (gid_t*)realloc(groups,
+-					(grcnt+1)*sizeof(gid_t));
+-			if (groups)
+-				groups[grcnt++]	= gid;
+-			else {
+-				res = -1;
+-				errno = ENOMEM;
+-			}
+-		}
+-		usermapping->grcnt = grcnt;
+-		usermapping->groups = groups;
+-	}
+-	return (res);
+-}
+-
+-
+-/*
+- *		Statically link group to users
+- *	This is based on groups defined in /etc/group and does not take
+- *	the groups dynamically set by setgroups() nor any changes in
+- *	/etc/group into account
+- *
+- *	Only mapped groups and root group are linked to mapped users
+- *
+- *	Returns 0 if OK, -1 (and errno set) if error
+- *
+- */
+-
+-static int link_group_members(struct SECURITY_CONTEXT *scx)
++static int link_group_members(struct SECURITY_CONTEXT *scx)
++{
++	/* No supplementary Unix groups are available on the console. */
++	struct MAPPING *user;
++	for (user = scx->mapping[MAPUSERS]; user; user = user->next) {
++		user->grcnt = 0;
++		user->groups = NULL;
++	}
++	return 0;
++}
++
++/*
++ *		Apply default single user mapping
++ *	returns zero if successful
++ */
++
++static int ntfs_do_default_mapping(struct SECURITY_CONTEXT *scx,
++			 uid_t uid, gid_t gid, const SID *usid)
+ {
+ 	struct MAPPING *usermapping;
+ 	struct MAPPING *groupmapping;
+-	struct passwd *user;
+-	int res;
+-
+-	res = 0;
+-	for (usermapping=scx->mapping[MAPUSERS]; usermapping && !res;
+-			usermapping=usermapping->next) {
+-		usermapping->grcnt = 0;
+-		usermapping->groups = (gid_t*)NULL;
+-		user = getpwuid(usermapping->xid);
+-		if (user && user->pw_name) {
+-			for (groupmapping=scx->mapping[MAPGROUPS];
+-					groupmapping && !res;
+-					groupmapping=groupmapping->next) {
+-				if (link_single_group(usermapping, user,
+-				    groupmapping->xid))
+-					res = -1;
+-				}
+-			if (!res && link_single_group(usermapping,
+-					 user, (gid_t)0))
+-				res = -1;
+-		}
+-	}
+-	return (res);
+-}
+-
+-/*
+- *		Apply default single user mapping
+- *	returns zero if successful
+- */
+-
+-static int ntfs_do_default_mapping(struct SECURITY_CONTEXT *scx,
+-			 uid_t uid, gid_t gid, const SID *usid)
+-{
+-	struct MAPPING *usermapping;
+-	struct MAPPING *groupmapping;
+ 	SID *sid;
+ 	int sidsz;
+ 	int res;
+--- a/libntfs-3g/unistr.c
++++ b/libntfs-3g/unistr.c
+@@ -73,6 +73,8 @@
+  * encoding inside the strings!!!
+  */
+ 
++/* DriveManager reads NTFS names using the built-in UTF-8 converter. */
++#undef MB_CUR_MAX
+ static int use_utf8 = 1; /* use UTF-8 encoding for file names */
+ 
+ #if defined(__APPLE__) || defined(__DARWIN__)

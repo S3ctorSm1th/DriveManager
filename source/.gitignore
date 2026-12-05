@@ -1,0 +1,8 @@
+/native/.deps/
+/native/build/
+/native/dist/
+/native/.local/
+/native/runtime/libc.prx
+/__pycache__/
+/tests/__pycache__/
+/artifacts/

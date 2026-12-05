@@ -1,0 +1,10 @@
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/01-home.ppm
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/02-home-package.ppm
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/03-copy-confirm.ppm
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/04-library.ppm
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/05-files.ppm
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/06-queue-copying.ppm
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/07-queue-finished.ppm
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/08-home-finished.ppm
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/09-storage.ppm
+captured /workspace/work/DriveManager-PS5/docs/screenshots/native/10-settings.ppm
