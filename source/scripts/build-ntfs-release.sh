@@ -28,5 +28,7 @@ bash scripts/test-host.sh
 bash scripts/build-native.sh
 python3 scripts/check-imports.py native/build/eboot.elf native/tooling/native/runtime/api-surface.txt
 cp -R native/dist/PPSA98848 "$out/"
+# Loaders run eboot.bin as a program: keep it (and the runtime module) executable.
+chmod 755 "$out/PPSA98848/eboot.bin" "$out/PPSA98848/sce_module/libc.prx"
 cp native/build/eboot.elf "$out/"
 echo "Native title ready in $out/PPSA98848"

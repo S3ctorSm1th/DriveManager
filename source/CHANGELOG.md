@@ -3,6 +3,8 @@
 ## 0.2.3 · new title ID
 
 - **Title ID is now `PPSA98848`** (was `PPSA98847`). Earlier `.pkg` builds registered `PPSA98847` on consoles as an installed app; a loader that finds that ID already registered may launch or keep the old, non-starting copy. The upstream example's troubleshooting guide asks for a title ID not registered by another application. Remove any old `PPSA98847` copy and its home-screen entry.
+- **New download: `.ffpfsc` image.** The upstream example publishes only this format. It is an exFAT image (packed with MkPFS) with `eboot.bin` and `sce_sys/param.json` at its root, so it does not depend on how a USB drive stores file permissions.
+- **`eboot.bin` is now executable** in the build output and the folder zip. Earlier folder zips stored it as `rw-r--r--`; a loader that honours file permissions cannot run it.
 
 ## 0.2.2 · fewer start-up requirements
 
