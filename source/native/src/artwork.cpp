@@ -51,6 +51,16 @@ Image load_png(const char *path) noexcept {
     return {reinterpret_cast<std::uint32_t *>(pixels), width, height};
 }
 
+Image load_png_memory(const unsigned char *data, std::size_t size) noexcept {
+    int width = 0, height = 0, channels = 0;
+    if (!data || !size || size > 20 * 1024 * 1024) return {};
+    const auto length = static_cast<int>(size);
+    if (!stbi_info_from_memory(data, length, &width, &height, &channels) || width * height > 4096 * 2304)
+        return {};
+    auto *pixels = stbi_load_from_memory(data, length, &width, &height, &channels, 4);
+    return {reinterpret_cast<std::uint32_t *>(pixels), width, height};
+}
+
 void release(Image &image) noexcept {
     stbi_image_free(image.pixels);
     image = {};

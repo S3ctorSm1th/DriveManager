@@ -441,6 +441,59 @@ void Canvas::triangle(unsigned center_x, unsigned top, unsigned half_width, unsi
     fill_triangle(pixels_, center_x, top, half_width, height, color);
 }
 
+namespace
+{
+// Fraction of a turn, clockwise from 12 o'clock, without libm. Error is under 0.001 turn.
+float turn_of(float dx, float dy) noexcept
+{
+    const float ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+    const float lo = ax < ay ? ax : ay, hi = ax < ay ? ay : ax;
+    if (hi == 0)
+        return 0;
+    const float a = lo / hi, a2 = a * a;
+    float angle = ((-0.0464964749f * a2 + 0.15931422f) * a2 - 0.327622764f) * a2 * a + a; // atan(a)
+    if (ay > ax)
+        angle = 1.57079637f - angle;
+    // Angle from the +x axis toward +y (screen down); convert to clockwise from up.
+    if (dx < 0)
+        angle = 3.14159274f - angle;
+    if (dy < 0)
+        angle = -angle;
+    float turn = angle / 6.28318548f + 0.25f;
+    if (turn < 0)
+        turn += 1;
+    if (turn >= 1)
+        turn -= 1;
+    return turn;
+}
+} // namespace
+
+void Canvas::ring(unsigned center_x, unsigned center_y, unsigned outer, unsigned inner, float start,
+                  float end, Color color) noexcept
+{
+    if (end <= start || outer == 0)
+        return;
+    const int r = static_cast<int>(outer), r_in = static_cast<int>(inner);
+    for (int y = -r; y <= r; ++y)
+    {
+        const int py = static_cast<int>(center_y) + y;
+        if (py < 0 || static_cast<unsigned>(py) >= frame_height)
+            continue;
+        for (int x = -r; x <= r; ++x)
+        {
+            const int d = x * x + y * y;
+            if (d > r * r || d < r_in * r_in)
+                continue;
+            const int px = static_cast<int>(center_x) + x;
+            if (px < 0 || static_cast<unsigned>(px) >= frame_width)
+                continue;
+            const float t = turn_of(static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f);
+            if (t >= start && t < end)
+                put_pixel_unchecked(pixels_, static_cast<unsigned>(px), static_cast<unsigned>(py), color);
+        }
+    }
+}
+
 void Canvas::text(unsigned x, unsigned y, std::string_view value, unsigned scale,
                   Color color) noexcept
 {

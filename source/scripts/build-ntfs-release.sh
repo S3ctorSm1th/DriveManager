@@ -22,7 +22,7 @@ cd "$work"
 export PATH="$(llvm-config --bindir):$PATH"
 export PS5_CLANG=$(command -v clang)
 export CXX=$(command -v clang++)
-"$CXX" -std=c++20 -O2 -pthread -DDM_NATIVE_NTFS=1 tests/install_stream_test.cpp -o install-stream-test
+"$CXX" -std=c++20 -O2 -pthread -DDM_PACKAGE_INSTALL=1 -I native/src tests/install_stream_test.cpp native/src/fileio.cpp -o install-stream-test
 ./install-stream-test
 bash scripts/test-host.sh
 bash scripts/build-native.sh

@@ -14,3 +14,11 @@ fi
   "${san[@]}" -I native/src tests/storage_test.cpp native/src/storage.cpp \
   native/src/artwork.cpp "$build/cJSON.o" -o "$build/storage-test"
 "$build/storage-test" native/assets/fallback.png
+"${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Wpedantic -Wno-unused-function -Werror \
+  "${san[@]}" -I native/src tests/features_test.cpp native/src/prefs.cpp native/src/fileops.cpp \
+  native/src/fileio.cpp native/src/analyzer.cpp native/src/package_info.cpp native/src/artwork.cpp \
+  native/src/storage.cpp "$build/cJSON.o" -o "$build/features-test"
+"$build/features-test"
+"${CXX:-c++}" -std=c++20 -O2 -pthread -Wall -Wextra -Werror "${san[@]}" -DDM_PACKAGE_INSTALL=1 \
+  -I native/src tests/install_stream_test.cpp native/src/fileio.cpp -o "$build/install-stream-test"
+"$build/install-stream-test"

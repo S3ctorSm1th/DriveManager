@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "analyzer.hpp"
 #include "artwork.hpp"
 #include "controller.hpp"
 #include "demo_renderer.hpp"
+#include "fileops.hpp"
+#include "package_info.hpp"
+#include "prefs.hpp"
 #include "storage.hpp"
 #ifdef DM_NATIVE_NTFS
 #include "ntfs.h"
-int submit_ntfs_package(const char *path,const char *title);
+#endif
+#ifdef DM_PACKAGE_INSTALL
+int submit_package(const char *path,const char *title);
+constexpr bool can_install = true;
+#else
+constexpr bool can_install = false;
 #endif
 
 #include <cerrno>
@@ -15,6 +24,7 @@ int submit_ntfs_package(const char *path,const char *title);
 #include <pthread.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 using namespace drive;
@@ -32,6 +42,8 @@ extern "C" int sceKernelUsleep(std::uint32_t);
 #define DM_EXACT_USB_MOUNT 1
 #endif
 constexpr const char *destination = DM_VOLUME_ROOT "/download0/DriveManager";
+constexpr const char *settings_file = DM_VOLUME_ROOT "/download0/DriveManager/settings.txt";
+constexpr const char *log_file = DM_VOLUME_ROOT "/download0/DriveManager/log.txt";
 constexpr const char *volumes[] = {
     DM_VOLUME_ROOT "/app0", DM_VOLUME_ROOT "/download0", DM_VOLUME_ROOT "/mnt/usb0",
     DM_VOLUME_ROOT "/mnt/usb1", DM_VOLUME_ROOT "/mnt/usb2", DM_VOLUME_ROOT "/mnt/usb3",
@@ -51,7 +63,7 @@ constexpr unsigned columns = 4, cards = 8;  // Library grid.
 constexpr std::uint64_t gigabyte = 1000ULL * 1000 * 1000;
 constexpr unsigned reserve_options[] = {0, 10, 25, 50, 100};
 constexpr unsigned reserve_count = sizeof(reserve_options) / sizeof(*reserve_options);
-constexpr unsigned setting_count = 5;
+constexpr unsigned setting_count = 6;
 
 enum Page { home, library, files, queue_page, storage_page, settings };
 
@@ -67,11 +79,19 @@ struct Job {
     bool verify, verified, install;
 };
 
+enum class Op { none, rename, remove, make_folder };
+
 struct Model {
     Storage disks[volume_count];
     bool accessible[volume_count];
     Listing listing;
     Metadata metadata;
+    PackageMeta package;        // Filled when the selection is a .pkg.
+    Analysis analysis;          // Latest drive analysis (live while scanning).
+    unsigned analysis_volume;
+    bool analysis_cancel;
+    unsigned op_done;           // Revision of the last finished file action.
+    int op_error;
     Image artwork;
     Job jobs[queue_limit];
     unsigned job_count;
@@ -86,6 +106,10 @@ struct Work {
     char title_path[path_size];
     Order order;
     unsigned scan_revision, selection_revision;
+    Op op;
+    char op_folder[path_size];
+    char op_from[name_size], op_to[name_size];
+    unsigned op_revision;
 };
 
 pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -101,7 +125,17 @@ char folder[path_size] = DM_VOLUME_ROOT "/app0";
 char message[112]{};
 char pending_path[path_size]{}, pending_name[name_size]{};
 std::uint64_t pending_bytes = 0;
+bool pending_install = false;
 bool confirm = false;
+bool menu = false, delete_confirm = false;
+unsigned menu_cursor = 0;
+enum class Typing { none, rename, make_folder } typing = Typing::none;
+char typed[name_size]{};
+unsigned type_cursor = 0;
+constexpr char name_alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 -_.()";
+constexpr unsigned name_alphabet_size = sizeof(name_alphabet) - 1;
+bool logging = true;
+bool analyzer_running = false;
 bool worker_ready = false;
 bool pad_was_ready = false;
 bool search = false;
@@ -502,9 +536,9 @@ void *worker(void *) {
         if (job) {
             CopyReport report{CopyState::failed,0,job->report.total,EIO};
             Storage space{};
-#ifdef DM_NATIVE_NTFS
+#ifdef DM_PACKAGE_INSTALL
             if (job->install) {
-                report.error = submit_ntfs_package(job->path, job->name);
+                report.error = submit_package(job->path, job->name);
                 if (!report.error) report.state = CopyState::complete;
             } else
 #endif
@@ -520,6 +554,15 @@ void *worker(void *) {
                     verified = report.state == CopyState::complete;
                 }
             }
+            if (job->install)
+                log_line(report.state == CopyState::complete ? "Install sent: %s (%s)" : "Install failed: %s (%s) error 0x%08X",
+                         job->name, job->path, static_cast<unsigned>(report.error));
+            else if (report.state == CopyState::complete)
+                log_line("Copied%s: %s, %llu bytes", verified ? " and checked" : "", job->path,
+                         static_cast<unsigned long long>(report.total));
+            else
+                log_line("Copy %s: %s, error %d", report.state == CopyState::canceled ? "canceled" : "failed",
+                         job->path, report.error);
             pthread_mutex_lock(&mutex);
             job->report = report;
             job->verified = verified;
@@ -546,20 +589,46 @@ void *worker(void *) {
             pthread_mutex_unlock(&mutex);
             scanned = request.scan_revision;
         }
+        if (request.op_revision != model.op_done && request.op != Op::none) {
+            int error = EINVAL;
+            if (request.op == Op::rename) error = rename_entry(request.op_folder, request.op_from, request.op_to);
+            else if (request.op == Op::remove) error = remove_entry(request.op_folder, request.op_from);
+            else if (request.op == Op::make_folder) error = make_folder(request.op_folder, request.op_from);
+            log_line("%s %s/%s%s%s: %s", request.op == Op::rename ? "Rename" : request.op == Op::remove ? "Delete" : "New folder",
+                     request.op_folder, request.op_from, request.op == Op::rename ? " -> " : "",
+                     request.op == Op::rename ? request.op_to : "", error ? strerror(error) : "done");
+            pthread_mutex_lock(&mutex);
+            model.op_error = error;
+            model.op_done = request.op_revision;
+            model.changed = true;
+            pthread_mutex_unlock(&mutex);
+        }
         if (selected != request.selection_revision) {
             Metadata meta{};
+            PackageMeta package{};
             Image image{};
             if (request.title_path[0]) {
                 char path[path_size];
-                metadata(request.title_path, meta);
-                if (artwork(request.title_path, true, path)) image = load_png(path);
-                if (!image.pixels && artwork(request.title_path, false, path)) image = load_png(path);
+                const auto length = strlen(request.title_path);
+                if (length > 4 && !strcasecmp(request.title_path + length - 4, ".pkg")) {
+                    if (read_package(request.title_path, package, &image)) {
+                        snprintf(meta.title, sizeof(meta.title), "%s", package.title);
+                        snprintf(meta.title_id, sizeof(meta.title_id), "%s", package.title_id);
+                        snprintf(meta.version, sizeof(meta.version), "%s", package.version);
+                        snprintf(meta.required, sizeof(meta.required), "%s", package.required);
+                    }
+                } else {
+                    metadata(request.title_path, meta);
+                    if (artwork(request.title_path, true, path)) image = load_png(path);
+                    if (!image.pixels && artwork(request.title_path, false, path)) image = load_png(path);
+                }
             }
             pthread_mutex_lock(&mutex);
             if (work.selection_revision == request.selection_revision) {
                 release(model.artwork);
                 model.artwork = image;
                 model.metadata = meta;
+                model.package = package;
                 model.selection_revision = request.selection_revision;
                 model.changed = true;
             } else release(image);
@@ -568,6 +637,47 @@ void *worker(void *) {
         }
         if (!job) (void)sceKernelUsleep(50000);
     }
+}
+
+// ---------------------------------------------------------------- drive analyzer thread
+char analyze_root[path_size];
+
+bool analysis_progress(const Analysis &progress, void *) {
+    pthread_mutex_lock(&mutex);
+    model.analysis = progress;
+    model.changed = true;
+    const bool stop = model.analysis_cancel;
+    pthread_mutex_unlock(&mutex);
+    return stop;
+}
+
+void *analyzer(void *) {
+    static Analysis result;
+    log_line("Analyze started: %s", analyze_root);
+    analyze(analyze_root, result, analysis_progress, nullptr);
+    log_line("Analyze %s: %s, %llu files, %llu bytes", result.canceled ? "canceled" : "finished", analyze_root,
+             static_cast<unsigned long long>(result.files), static_cast<unsigned long long>(result.total));
+    pthread_mutex_lock(&mutex);
+    model.analysis = result;
+    analyzer_running = false;
+    model.changed = true;
+    pthread_mutex_unlock(&mutex);
+    return nullptr;
+}
+
+// Called with the mutex held.
+void start_analysis(const char *root, unsigned volume_index) noexcept {
+    if (analyzer_running) return;
+    snprintf(analyze_root, sizeof(analyze_root), "%s", root);
+    model.analysis = {};
+    snprintf(model.analysis.root, sizeof(model.analysis.root), "%s", root);
+    model.analysis.running = true;
+    model.analysis_volume = volume_index;
+    model.analysis_cancel = false;
+    pthread_t thread{};
+    analyzer_running = pthread_create(&thread, nullptr, analyzer, nullptr) == 0;
+    if (analyzer_running) pthread_detach(thread);
+    else model.analysis.running = false;
 }
 
 // ---------------------------------------------------------------- state helpers
@@ -615,13 +725,15 @@ bool art_ready() noexcept {
 }
 
 bool metadata_ready(const Entry &entry) noexcept {
-    return entry.kind == Kind::game_folder && model.selection_revision == work.selection_revision;
+    return (entry.kind == Kind::game_folder || entry.kind == Kind::pkg_candidate) &&
+           model.selection_revision == work.selection_revision;
 }
 
 void select_art() noexcept {
     char path[path_size]{};
     if (const auto *entry = selected_entry())
-        if (entry->kind == Kind::game_folder && !child_path(folder, entry->name, path)) path[0] = '\0';
+        if ((entry->kind == Kind::game_folder || entry->kind == Kind::pkg_candidate) &&
+            !child_path(folder, entry->name, path)) path[0] = '\0';
     if (strcmp(work.title_path, path) != 0) {
         snprintf(work.title_path, sizeof(work.title_path), "%s", path);
         ++work.selection_revision;
@@ -677,26 +789,47 @@ unsigned waiting_jobs() noexcept {
     return count;
 }
 
-void enqueue() noexcept {
-    bool install = false;
-#ifdef DM_NATIVE_NTFS
-    install = usbntfs_path(pending_path);
-#endif
+bool writable_volume() noexcept {
+    return current_volume != 0 && !ntfs_selected() && strcmp(folder, "/mnt") != 0;
+}
+
+unsigned folder_packages() noexcept {
+    unsigned count = 0;
+    if (model.scan_revision == work.scan_revision)
+        for (unsigned i = 0; i < model.listing.count; ++i)
+            if (model.listing.entries[i].kind == Kind::pkg_candidate) ++count;
+    return count;
+}
+
+void save_preferences() noexcept {
+    Settings settings{};
+    settings.verify = model.verify;
+    settings.reserve_index = reserve_index;
+    settings.sort_mode = sort_mode;
+    settings.grid = grid;
+    settings.logging = logging;
+    mkdir(destination, 0700);
+    if (!save_settings(settings_file, settings)) snprintf(message, sizeof(message), "Settings could not be saved");
+}
+
+bool enqueue(bool quiet = false) noexcept {
+    const bool install = pending_install;
     for (unsigned i = 0; i < model.job_count; ++i) {
         const auto &job = model.jobs[i];
         if (job.install == install && (install ? strcmp(job.path, pending_path) : strcmp(job.name, pending_name)) == 0 && job.report.state != CopyState::failed &&
             job.report.state != CopyState::canceled) {
-            snprintf(message, sizeof(message), "A copy with that name is already in the queue");
-            return;
+            if (!quiet) snprintf(message, sizeof(message), install ? "That package is already in the queue" :
+                                                                     "A copy with that name is already in the queue");
+            return false;
         }
     }
     if (model.job_count == queue_limit) {
-        snprintf(message, sizeof(message), "Queue is full. Remove waiting copies to free slots.");
-        return;
+        snprintf(message, sizeof(message), "Queue is full. Remove finished or waiting items to free slots.");
+        return false;
     }
     if (!install && !fits(pending_bytes)) {
-        snprintf(message, sizeof(message), "Not added: not enough free space for this copy");
-        return;
+        if (!quiet) snprintf(message, sizeof(message), "Not added: not enough free space for this copy");
+        return false;
     }
     auto &job = model.jobs[model.job_count++];
     job = {};
@@ -706,7 +839,25 @@ void enqueue() noexcept {
     volume_name(current_volume, job.from, sizeof(job.from));
     job.report.state = CopyState::waiting;
     job.report.total = pending_bytes;
-    snprintf(message, sizeof(message), "Added to the queue. Start it from Queue.");
+    if (!quiet) snprintf(message, sizeof(message), "Added to the queue. Start it from Queue.");
+    return true;
+}
+
+// Queues every .pkg in the current folder for installation.
+void install_all() noexcept {
+    unsigned added = 0, total = 0;
+    for (unsigned i = 0; i < model.listing.count; ++i) {
+        const auto &entry = model.listing.entries[i];
+        if (entry.kind != Kind::pkg_candidate || !child_path(folder, entry.name, pending_path)) continue;
+        ++total;
+        snprintf(pending_name, sizeof(pending_name), "%s", entry.name);
+        pending_bytes = entry.bytes;
+        pending_install = true;
+        if (enqueue(true)) ++added;
+        else if (model.job_count == queue_limit) break;
+    }
+    snprintf(message, sizeof(message), added == total ? "Added %u packages. Start them from Queue." :
+             "Added %u of %u packages (queue full or already queued)", added, total);
 }
 
 void move_cursor(unsigned count, int delta) noexcept {
@@ -731,7 +882,69 @@ void activate_entry() noexcept {
     } else if (child_path(folder, entry.name, pending_path)) {
         snprintf(pending_name, sizeof(pending_name), "%s", entry.name);
         pending_bytes = entry.bytes;
+        pending_install = can_install && entry.kind == Kind::pkg_candidate;
         confirm = true;
+    }
+}
+
+// ---------------------------------------------------------------- Files actions menu
+enum class Action { install, copy, install_all, rename, remove, make_folder };
+struct MenuItem { Action action; char label[64]; };
+MenuItem menu_items[6];
+unsigned menu_count = 0;
+
+void build_menu() noexcept {
+    menu_count = 0;
+    const auto *entry = selected_entry();
+    const bool file = entry && (entry->kind == Kind::pkg_candidate || entry->kind == Kind::file);
+    auto add = [](Action action, const char *label) {
+        menu_items[menu_count].action = action;
+        snprintf(menu_items[menu_count++].label, sizeof(MenuItem::label), "%s", label);
+    };
+    if (entry && entry->kind == Kind::pkg_candidate && can_install) add(Action::install, "Install this package");
+    if (file && !ntfs_selected() && current_volume != destination_volume) add(Action::copy, "Copy to console storage");
+    if (const unsigned packages = folder_packages(); packages > 1 && can_install) {
+        char label[64];
+        snprintf(label, sizeof(label), "Install all %u packages here", packages);
+        add(Action::install_all, label);
+    }
+    if (entry && writable_volume()) { add(Action::rename, "Rename"); add(Action::remove, "Delete"); }
+    if (writable_volume()) add(Action::make_folder, "New folder");
+    menu_cursor = 0;
+}
+
+void request_op(Op op, const char *from, const char *to) noexcept {
+    work.op = op;
+    snprintf(work.op_folder, sizeof(work.op_folder), "%s", folder);
+    snprintf(work.op_from, sizeof(work.op_from), "%s", from);
+    snprintf(work.op_to, sizeof(work.op_to), "%s", to ? to : "");
+    ++work.op_revision;
+    snprintf(message, sizeof(message), "Working...");
+}
+
+void run_action(Action action) noexcept {
+    const auto *entry = selected_entry();
+    menu = false;
+    switch (action) {
+    case Action::install:
+    case Action::copy:
+        if (!entry || !child_path(folder, entry->name, pending_path)) return;
+        snprintf(pending_name, sizeof(pending_name), "%s", entry->name);
+        pending_bytes = entry->bytes;
+        pending_install = action == Action::install;
+        confirm = true;
+        break;
+    case Action::install_all: install_all(); break;
+    case Action::rename:
+        if (!entry) return;
+        typing = Typing::rename;
+        snprintf(typed, sizeof(typed), "%s", entry->name);
+        break;
+    case Action::remove: if (entry) delete_confirm = true; break;
+    case Action::make_folder:
+        typing = Typing::make_folder;
+        snprintf(typed, sizeof(typed), "New folder");
+        break;
     }
 }
 
@@ -744,8 +957,22 @@ void change_setting(int direction) noexcept {
         break;
     case 2: sort_mode = 1 - sort_mode; request_scan(); break;
     case 3: grid = !grid; break;
-    default: break;
+    case 4:
+        logging = !logging;
+        log_open(logging ? log_file : nullptr);
+        break;
+    default: return;
     }
+    save_preferences();
+}
+
+// Analyze the whole drive, or the current folder on the NTFS reader (its root lists partitions).
+void analyze_selected() noexcept {
+    if (analyzer_running) { snprintf(message, sizeof(message), "Already analyzing. Circle cancels it."); return; }
+    if (!model.accessible[current_volume]) return;
+    const char *root = ntfs_selected() ? folder : volumes[current_volume];
+    if (!strcmp(root, "/mnt")) { snprintf(message, sizeof(message), "Open an NTFS partition in Files first"); return; }
+    start_analysis(root, current_volume);
 }
 
 bool update() noexcept {
@@ -779,11 +1006,48 @@ bool update() noexcept {
             }
     }
     if (pressed) picked_drive = true;
+    static unsigned seen_op = 0;
+    if (model.op_done != seen_op && model.op_done == work.op_revision) {
+        seen_op = model.op_done;
+        const int error = model.op_error;
+        request_scan();
+        if (error) snprintf(message, sizeof(message), "Could not do that: %s", error_text(error));
+        else snprintf(message, sizeof(message), "Done");
+    }
     if (lists_entries()) rebuild_list();
 
     if (confirm) {
         if (pressed & circle) confirm = false;
         else if (pressed & cross) { confirm = false; enqueue(); }
+        else if ((pressed & square) && pending_install && !ntfs_selected()) pending_install = false;
+    } else if (delete_confirm) {
+        if (pressed & circle) delete_confirm = false;
+        else if (pressed & cross) {
+            delete_confirm = false;
+            if (const auto *entry = selected_entry()) request_op(Op::remove, entry->name, nullptr);
+        }
+    } else if (typing != Typing::none) {
+        auto n = strlen(typed);
+        if (pressed & circle) typing = Typing::none;
+        if (pressed & left) type_cursor = (type_cursor + name_alphabet_size - 1) % name_alphabet_size;
+        if (pressed & right) type_cursor = (type_cursor + 1) % name_alphabet_size;
+        if (pressed & up) type_cursor = (type_cursor + name_alphabet_size - 10) % name_alphabet_size;
+        if (pressed & down) type_cursor = (type_cursor + 10) % name_alphabet_size;
+        if ((pressed & square) && n > 0) typed[--n] = '\0';
+        if ((pressed & cross) && n < sizeof(typed) - 1) { typed[n] = name_alphabet[type_cursor]; typed[n + 1] = '\0'; }
+        if ((pressed & options) && n && typing != Typing::none) {
+            const auto *entry = selected_entry();
+            if (typing == Typing::rename && entry) request_op(Op::rename, entry->name, typed);
+            else if (typing == Typing::make_folder) request_op(Op::make_folder, typed, nullptr);
+            typing = Typing::none;
+        }
+    } else if (menu) {
+        if (pressed & circle) menu = false;
+        if (pressed & (up | down)) {
+            if (pressed & up) menu_cursor = menu_cursor ? menu_cursor - 1 : 0;
+            else if (menu_cursor + 1 < menu_count) ++menu_cursor;
+        }
+        if ((pressed & cross) && menu_cursor < menu_count) run_action(menu_items[menu_cursor].action);
     } else if (search) {
         if (pressed & (circle | options)) search = false;
         if (pressed & left) search_cursor = (search_cursor + 35) % 36;
@@ -816,9 +1080,14 @@ bool update() noexcept {
             move_cursor(visible_count, pressed & l2 ? -jump : pressed & r2 ? jump :
                                        pressed & up ? -step : step);
         }
-        if (page == library && (pressed & triangle)) grid = !grid;
+        if (page == library && (pressed & triangle)) { grid = !grid; save_preferences(); }
+        if (page == files && (pressed & triangle)) {
+            build_menu();
+            if (menu_count) menu = true;
+            else snprintf(message, sizeof(message), "No actions here. This drive is read-only.");
+        }
         if (pressed & options) search = true;
-        if (pressed & square) { sort_mode = 1 - sort_mode; request_scan(); }
+        if (pressed & square) { sort_mode = 1 - sort_mode; request_scan(); save_preferences(); }
         if (pressed & circle && strcmp(folder, volumes[current_volume]) != 0) {
             char *last = strrchr(folder,'/');
             if (last && last != folder) { *last = '\0'; request_scan(); }
@@ -849,7 +1118,9 @@ bool update() noexcept {
         }
     } else if (page == storage_page) {
         if (pressed & (up | down)) switch_volume(pressed & up ? -1 : 1);
-        if (pressed & cross) set_page(files);
+        if (pressed & cross) analyze_selected();
+        if ((pressed & circle) && analyzer_running) model.analysis_cancel = true;
+        if (pressed & square) set_page(files);
     } else if (page == settings) {
         if (pressed & up) setting_cursor = setting_cursor ? setting_cursor - 1 : 0;
         if (pressed & down && setting_cursor + 1 < setting_count) ++setting_cursor;
@@ -916,7 +1187,7 @@ void draw_footer(Canvas &canvas, const Hint *hints, unsigned count) noexcept {
         // Only when it fits beside the hints; the Storage tab always shows it.
         if (x + text_width(strlen(free_text), 3) <= 1640) text_right(canvas, 1640, 1029, free_text, 3, soft);
     }
-    text_right(canvas, 1824, 1031, "BUILD 0.1.2", 2, muted);
+    text_right(canvas, 1824, 1031, "BUILD 0.2.0", 2, muted);
 }
 
 void draw_message(Canvas &canvas) noexcept {
@@ -1086,12 +1357,13 @@ void draw_home(Canvas &canvas) noexcept {
             snprintf(version, sizeof(version), "Version %s", model.metadata.version);
             chip(version, white, line, surface);
         }
-        if (copyable) {
+        if (copyable && !(entry->kind == Kind::pkg_candidate && can_install)) {
             if (fits(entry->bytes)) chip("Fits on console storage", green, color(46,99,86), color(15,40,40));
             else chip("Not enough free space", amber, color(110,80,35), color(40,30,15));
         }
 
-        const char *action = copyable ? (ntfs_selected() ? "Install package" : "Copy to console storage") : "Open in Files";
+        const bool installs = entry->kind == Kind::pkg_candidate && can_install;
+        const char *action = installs ? "Install package" : copyable ? "Copy to console storage" : "Open in Files";
         const unsigned aw = text_width(strlen(action), 3) + 112;
         focus_ring(canvas, 96, 372, aw, 72, 16);
         rounded(canvas, 96, 372, aw, 72, 16, white);
@@ -1101,7 +1373,14 @@ void draw_home(Canvas &canvas) noexcept {
         panel(canvas, dx, 372, 230, 72, 16, edge, surface);
         pad_glyph(canvas, dx + 40, 408, Glyph::triangle, white, surface);
         text(canvas, dx + 74, 398, "Details", 3, white);
-        if (copyable) space_after(canvas, 96, 478, 640, entry->bytes, "Console storage after copy");
+        if (installs && meta && model.package.platform) {
+            char line_text[160], firmware[32];
+            firmware_text(model.package.required, firmware, sizeof(firmware));
+            snprintf(line_text, sizeof(line_text), "%s package  -  needs firmware %s", model.package.platform,
+                     model.package.required[0] && strcmp(firmware, "0.00") ? firmware : "any");
+            text(canvas, 96, 482, line_text, 3, soft, 1100);
+            if (model.package.content_id[0]) text(canvas, 96, 526, model.package.content_id, 2, muted, 1100);
+        } else if (copyable) space_after(canvas, 96, 478, 640, entry->bytes, "Console storage after copy");
     }
 
     // Title rail.
@@ -1154,7 +1433,10 @@ void draw_details(Canvas &canvas, unsigned x, unsigned y, unsigned w, unsigned h
     char drive[32];
     volume_name(current_volume, drive, sizeof(drive));
     row("Location", drive);
-    row("Type", entry->kind == Kind::pkg_candidate ? "Package (.pkg)" : entry->kind == Kind::game_folder ?
+    if (entry->kind == Kind::pkg_candidate && meta && model.package.platform) {
+        snprintf(value, sizeof(value), "%s package", model.package.platform);
+        row("Type", value);
+    } else row("Type", entry->kind == Kind::pkg_candidate ? "Package (.pkg)" : entry->kind == Kind::game_folder ?
                 "Game folder" : entry->kind == Kind::folder ? "Folder" : "File");
     if (entry->kind == Kind::pkg_candidate || entry->kind == Kind::file) {
         bytes(entry->bytes, value, sizeof(value));
@@ -1167,8 +1449,9 @@ void draw_details(Canvas &canvas, unsigned x, unsigned y, unsigned w, unsigned h
         row("Needs firmware", value);
     }
     const bool copyable = entry->kind == Kind::pkg_candidate || entry->kind == Kind::file;
-    if (copyable && !ntfs_selected() && ty + 190 < y + h) space_after(canvas, x + 28, ty + 16, w - 56, entry->bytes, "After copy");
-    const char *action = copyable ? (ntfs_selected() ? "Install package" : "Copy to console") : "Open folder";
+    const bool installs = entry->kind == Kind::pkg_candidate && can_install;
+    if (copyable && !installs && !ntfs_selected() && ty + 190 < y + h) space_after(canvas, x + 28, ty + 16, w - 56, entry->bytes, "After copy");
+    const char *action = installs ? "Install package" : copyable ? "Copy to console" : "Open folder";
     rounded(canvas, x + 28, y + h - 92, w - 56, 64, 14, white);
     pad_glyph(canvas, x + 64, y + h - 60, Glyph::cross, bg, white);
     text(canvas, x + 96, y + h - 70, action, 3, bg, w - 140);
@@ -1433,119 +1716,294 @@ void draw_queue(Canvas &canvas) noexcept {
     }
 }
 
-// ---------------------------------------------------------------- Storage
-void draw_storage(Canvas &canvas) noexcept {
-    unsigned y = 140;
+// ---------------------------------------------------------------- Storage analyzer
+constexpr Color category_colors[category_count] = {
+    color(66,135,255),  // Games
+    color(115,221,189), // Packages
+    color(176,132,255), // Video
+    color(255,184,77),  // Images
+    color(255,128,170), // Audio
+    color(77,208,225),  // Archives
+    color(135,150,176), // Other
+};
+constexpr Color free_color = color(32,46,68);
+constexpr Color system_color = color(70,84,108);
+
+void percent_text(std::uint64_t part, std::uint64_t whole, char *out, std::size_t size) noexcept {
+    const double value = whole ? 100.0 * static_cast<double>(part) / static_cast<double>(whole) : 0;
+    snprintf(out, size, value > 0 && value < 1 ? "<1%%" : "%.0f%%", value);
+}
+
+// Ring chart: slices of `whole`, then the remainder in `rest`.
+void donut(Canvas &canvas, unsigned cx, unsigned cy, unsigned outer, unsigned inner,
+           const std::uint64_t *parts, const Color *tints, unsigned count, std::uint64_t whole, Color rest) noexcept {
+    canvas.ring(cx, cy, outer, inner, 0, 1, rest);
+    if (!whole) return;
+    double at = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const double share = static_cast<double>(parts[i]) / static_cast<double>(whole);
+        if (share <= 0) continue;
+        const double end = at + share > 1 ? 1 : at + share;
+        // A thin gap between slices keeps neighbours readable.
+        const double gap = end - at > 0.01 ? 0.002 : 0;
+        canvas.ring(cx, cy, outer, inner, static_cast<float>(at), static_cast<float>(end - gap), tints[i]);
+        at = end;
+    }
+}
+
+// Squarified treemap of buckets into the rectangle; returns how many were placed.
+struct Tile { unsigned x, y, w, h, index; };
+unsigned treemap(const Bucket *items, unsigned count, unsigned x, unsigned y, unsigned w, unsigned h,
+                 Tile *tiles) noexcept {
+    std::uint64_t total = 0;
+    for (unsigned i = 0; i < count; ++i) total += items[i].bytes;
+    if (!total) return 0;
+    unsigned placed = 0, start = 0;
+    double rx = x, ry = y, rw = w, rh = h;
+    double remaining = static_cast<double>(total);
+    while (start < count && rw >= 4 && rh >= 4 && items[start].bytes) {
+        const bool wide = rw >= rh;
+        const double side = wide ? rh : rw;
+        const double area = rw * rh;
+        auto worst = [&](unsigned from, unsigned to, double sum) {
+            const double length = sum / remaining * area / side;
+            double result = 0;
+            for (unsigned i = from; i < to; ++i) {
+                const double piece = static_cast<double>(items[i].bytes) / remaining * area / length;
+                const double ratio = piece > length ? piece / length : length / piece;
+                if (ratio > result) result = ratio;
+            }
+            return result;
+        };
+        unsigned end = start + 1;
+        double sum = static_cast<double>(items[start].bytes);
+        while (end < count && items[end].bytes) {
+            const double next = sum + static_cast<double>(items[end].bytes);
+            if (worst(start, end + 1, next) > worst(start, end, sum)) break;
+            sum = next;
+            ++end;
+        }
+        const double length = sum / remaining * area / side; // Thickness of this strip.
+        double offset = 0;
+        for (unsigned i = start; i < end; ++i) {
+            const double piece = static_cast<double>(items[i].bytes) / sum * side;
+            Tile tile{};
+            if (wide) tile = {static_cast<unsigned>(rx), static_cast<unsigned>(ry + offset),
+                              static_cast<unsigned>(length), static_cast<unsigned>(piece), i};
+            else tile = {static_cast<unsigned>(rx + offset), static_cast<unsigned>(ry),
+                         static_cast<unsigned>(piece), static_cast<unsigned>(length), i};
+            offset += piece;
+            if (tile.w >= 3 && tile.h >= 3) tiles[placed++] = tile;
+        }
+        if (wide) { rx += length; rw -= length; } else { ry += length; rh -= length; }
+        remaining -= sum;
+        start = end;
+        if (remaining <= 0) break;
+    }
+    return placed;
+}
+
+Color bucket_color(const Bucket &bucket, unsigned rank) noexcept {
+    constexpr Color folder_tints[] = {color(66,135,255), color(115,221,189), color(176,132,255), color(255,184,77),
+                                      color(77,208,225), color(255,128,170), color(140,190,110), color(230,150,90)};
+    if (!bucket.folder) return category_colors[categorize(bucket.name)];
+    return folder_tints[rank % (sizeof(folder_tints) / sizeof(*folder_tints))];
+}
+
+Color darker(Color tint) noexcept {
+    const auto v = static_cast<std::uint32_t>(tint);
+    const auto r = (v & 0xff) * 3 / 5, g = ((v >> 8) & 0xff) * 3 / 5, b = ((v >> 16) & 0xff) * 3 / 5;
+    return static_cast<Color>(0xff000000U | (b << 16) | (g << 8) | r);
+}
+
+void draw_drive_cards(Canvas &canvas) noexcept {
+    text(canvas, 96, 132, "DRIVES", 2, muted);
+    unsigned y = 160;
     for (unsigned i = 0; i < volume_count && y < 900; ++i) {
         if (!model.accessible[i]) continue;
         const auto &disk = model.disks[i];
         const bool on = i == current_volume;
-        if (on) focus_ring(canvas, 96, y, 560, 120, 18);
-        panel(canvas, 96, y, 560, 120, 18, on ? light : line, on ? raised : surface);
-        char name[32], free_text[24], detail[64];
+        if (on) focus_ring(canvas, 96, y, 560, 132, 20);
+        panel(canvas, 96, y, 560, 132, 20, on ? light : line, on ? raised : surface);
+        const std::uint64_t used = disk.capacity > disk.available ? disk.capacity - disk.available : 0;
+        const auto ratio = disk.capacity ? static_cast<double>(used) / disk.capacity : 0;
+        const Color tint = ratio > .9 ? red : ratio > .75 ? amber : blue;
+        canvas.ring(166, y + 66, 46, 32, 0, 1, free_color);
+        if (disk.capacity) canvas.ring(166, y + 66, 46, 32, 0, static_cast<float>(ratio), tint);
+        char name[32], line_text[64], free_text[24], total[24], pct[12];
+        if (disk.capacity) {
+            percent_text(used, disk.capacity, pct, sizeof(pct));
+            text(canvas, 166 - text_width(strlen(pct), 2) / 2, y + 60, pct, 2, white);
+        }
         volume_name(i, name, sizeof(name));
-        text(canvas, 124, y + 24, name, 3, white, 300);
+        text(canvas, 236, y + 28, name, 3, white, 400);
         if (disk.capacity) {
             bytes(disk.available, free_text, sizeof(free_text));
-            snprintf(detail, sizeof(detail), "%s free", free_text);
-            text_right(canvas, 628, y + 26, detail, 2, soft);
-            bar(canvas, 124, y + 70, 504, 12, 1.0 - static_cast<double>(disk.available) / disk.capacity);
-        } else text(canvas, 124, y + 70, "Capacity unavailable", 2, muted);
-        y += 140;
+            bytes(disk.capacity, total, sizeof(total));
+            snprintf(line_text, sizeof(line_text), "%s free of %s", free_text, total);
+        } else snprintf(line_text, sizeof(line_text), "Capacity unavailable");
+        text(canvas, 236, y + 70, line_text, 2, soft, 400);
+        if (model.analysis_volume == i && model.analysis.done && !model.analysis.error)
+            text(canvas, 236, y + 98, "Analyzed", 2, green);
+        else if (model.analysis_volume == i && model.analysis.running)
+            text(canvas, 236, y + 98, "Analyzing...", 2, light);
+        y += 152;
     }
+}
 
+void draw_storage(Canvas &canvas) noexcept {
+    draw_drive_cards(canvas);
     constexpr unsigned x = 720, w = 1104;
     const auto &disk = model.disks[current_volume];
-    char name[32], value[24], total[24], line_text[128];
+    const auto &a = model.analysis;
+    const bool mine = model.analysis_volume == current_volume && (a.running || a.done || a.canceled);
+    char name[32], value[24], total[24], line_text[160];
     volume_name(current_volume, name, sizeof(name));
-    text(canvas, x, 140, name, 6, white, 640);
-    snprintf(line_text, sizeof(line_text), "%s  -  %s", disk.filesystem[0] ? disk.filesystem : "unknown",
-             current_volume == destination_volume ? "copy destination" : current_volume == 0 ? "app files, read-only" : "copy source");
-    text(canvas, x, 196, line_text, 2, muted);
-    if (!disk.capacity) { text(canvas, x, 280, "Capacity unavailable for this drive.", 3, muted); return; }
-    bytes(disk.available, value, sizeof(value));
-    bytes(disk.capacity, total, sizeof(total));
-    snprintf(line_text, sizeof(line_text), "%s free", value);
-    text_right(canvas, x + w, 134, line_text, 7, white);
-    const auto used = disk.capacity - (disk.available < disk.capacity ? disk.available : disk.capacity);
-    snprintf(line_text, sizeof(line_text), "of %s - %.0f%% used", total, 100.0 * used / disk.capacity);
-    text_right(canvas, x + w, 196, line_text, 2, muted);
-
-    // Breakdown of the scanned folder against the drive's used space.
-    std::uint64_t packages = 0, others = 0;
-    unsigned biggest[5]{entry_limit, entry_limit, entry_limit, entry_limit, entry_limit};
-    const bool scanned = model.scan_revision == work.scan_revision;
-    if (scanned) for (unsigned i = 0; i < model.listing.count; ++i) {
-        const auto &entry = model.listing.entries[i];
-        if (entry.kind == Kind::pkg_candidate) {
-            packages += entry.bytes;
-            for (unsigned j = 0; j < 5; ++j) {
-                if (biggest[j] != entry_limit && entry.bytes <= model.listing.entries[biggest[j]].bytes) continue;
-                for (unsigned shift = 4; shift > j; --shift) biggest[shift] = biggest[shift - 1];
-                biggest[j] = i;
-                break;
-            }
-        } else if (entry.kind == Kind::file) others += entry.bytes;
+    text(canvas, x, 132, name, 6, white, 620);
+    const std::uint64_t used = disk.capacity > disk.available ? disk.capacity - disk.available : 0;
+    if (disk.capacity) {
+        bytes(disk.available, value, sizeof(value));
+        bytes(disk.capacity, total, sizeof(total));
+        snprintf(line_text, sizeof(line_text), "%s free", value);
+        text_right(canvas, x + w, 128, line_text, 6, white);
+        char pct[12];
+        percent_text(used, disk.capacity, pct, sizeof(pct));
+        snprintf(line_text, sizeof(line_text), "of %s  -  %s used  -  %s", total, pct,
+                 disk.filesystem[0] ? disk.filesystem : "file system unknown");
+        text_right(canvas, x + w, 184, line_text, 2, muted);
     }
-    // Sparse or compressed files can report more bytes than the drive uses; clamp to it.
-    if (packages > used) packages = used;
-    if (packages + others > used) others = used - packages;
-    const auto rest = used - packages - others;
-    const unsigned by = 252, bh = 32;
-    rounded(canvas, x, by, w, bh, 12, track);
-    unsigned bx = x;
-    auto segment = [&](std::uint64_t amount, Color tint) {
-        const auto px = static_cast<unsigned>(static_cast<double>(w) * amount / disk.capacity);
-        if (!px) return;
-        if (bx == x) rounded(canvas, bx, by, px < 24 ? 24 : px, bh, 12, tint);
-        else canvas.rectangle(bx, by, px, bh, tint);
-        bx += px;
-    };
-    segment(packages, blue);
-    segment(others, light);
-    segment(rest, slate);
-    char p[24], o[24], r[24], legend[64];
-    bytes(packages, p, sizeof(p));
-    bytes(others, o, sizeof(o));
-    bytes(rest, r, sizeof(r));
-    snprintf(legend, sizeof(legend), "Packages here %s", p);
-    swatch(canvas, x, by + 52, blue, legend);
-    snprintf(legend, sizeof(legend), "Other files here %s", o);
-    swatch(canvas, x + 340, by + 52, light, legend);
-    snprintf(legend, sizeof(legend), "Rest of drive %s", r);
-    swatch(canvas, x + 700, by + 52, slate, legend);
-    snprintf(line_text, sizeof(line_text), "\"Here\" is %s on this drive. Subfolder sizes are not counted.", relative_folder());
-    text(canvas, x, by + 92, line_text, 2, muted, w);
 
-    const unsigned ly = 420;
-    panel(canvas, x, ly, w, 520, 22, line, surface);
-    text(canvas, x + 32, ly + 30, "Biggest packages here", 3, white);
-    text_right(canvas, x + w - 32, ly + 34, "Cross opens this drive in Files", 2, muted);
-    if (!scanned) { text(canvas, x + 32, ly + 92, "Reading folder...", 2, muted); return; }
-    if (biggest[0] == entry_limit) {
-        text(canvas, x + 32, ly + 92, "No .pkg files in this folder.", 3, muted);
+    if (!mine) {
+        // Overview before an analysis: used against free, and a call to action.
+        const std::uint64_t parts[] = {used};
+        const Color tints[] = {blue};
+        donut(canvas, x + 210, 470, 200, 128, parts, tints, 1, disk.capacity, free_color);
+        if (disk.capacity) {
+            char pct[12];
+            percent_text(used, disk.capacity, pct, sizeof(pct));
+            text(canvas, x + 210 - text_width(strlen(pct), 7) / 2, 440, pct, 7, white);
+            text(canvas, x + 210 - text_width(4, 2) / 2, 500, "used", 2, muted);
+        }
+        swatch(canvas, x + 40, 700, blue, "Used");
+        swatch(canvas, x + 200, 700, free_color, "Free", soft);
+        panel(canvas, x + 470, 260, w - 470, 420, 24, line, surface);
+        text(canvas, x + 510, 300, "See what fills this drive", 4, white, w - 540);
+        text(canvas, x + 510, 362, "Analyze walks every folder and shows:", 2, soft, w - 540);
+        const char *points[] = {"Space by type: games, packages, video, images, audio, archives",
+                                "A map of the biggest folders, sized by how much they hold",
+                                "The ten largest files anywhere on the drive"};
+        for (unsigned i = 0; i < 3; ++i) {
+            canvas.circle(x + 522, 412 + i * 44, 6, category_colors[i]);
+            text(canvas, x + 540, 404 + i * 44, points[i], 2, soft, w - 580);
+        }
+        rounded(canvas, x + 510, 572, 330, 68, 16, white);
+        pad_glyph(canvas, x + 550, 606, Glyph::cross, bg, white);
+        text(canvas, x + 584, 596, "Analyze drive", 3, bg);
+        text(canvas, x + 40, 760, ntfs_selected() ? "On NTFS drives, Analyze covers the folder open in Files." :
+             "Large drives can take a few minutes. You can keep using the app.", 2, muted, w - 80);
         return;
     }
-    const auto largest = model.listing.entries[biggest[0]].bytes;
-    for (unsigned j = 0; j < 5 && biggest[j] != entry_limit; ++j) {
-        const auto &entry = model.listing.entries[biggest[j]];
-        const unsigned ry = ly + 86 + j * 84;
-        package_icon(canvas, x + 32, ry + 6, green, surface);
-        char display[name_size], size[24];
-        display_name(entry, false, display, sizeof(display));
-        text(canvas, x + 80, ry, display, 3, white, 700);
-        bytes(entry.bytes, size, sizeof(size));
-        text_right(canvas, x + w - 32, ry + 2, size, 3, soft);
-        bar(canvas, x + 80, ry + 36, w - 112, 8, largest ? static_cast<double>(entry.bytes) / largest : 0);
+
+    if (a.error) {
+        text(canvas, x, 300, "This drive could not be read.", 4, amber);
+        return;
     }
+    // Category ring with the drive's free space and unscanned (system or unreadable) space.
+    std::uint64_t parts[category_count + 2];
+    Color tints[category_count + 2];
+    unsigned n = 0;
+    for (unsigned c = 0; c < category_count; ++c) { parts[n] = a.by_category[c]; tints[n++] = category_colors[c]; }
+    const std::uint64_t whole = disk.capacity ? disk.capacity : a.total;
+    const std::uint64_t unscanned = used > a.total ? used - a.total : 0;
+    if (a.done) { parts[n] = unscanned; tints[n++] = system_color; }
+    constexpr unsigned cx = x + 190, cy = 430;
+    donut(canvas, cx, cy, 180, 112, parts, tints, n, whole, free_color);
+    bytes(a.total, value, sizeof(value));
+    text(canvas, cx - text_width(strlen(value), 5) / 2, cy - 30, value, 5, white);
+    snprintf(line_text, sizeof(line_text), "%llu files", static_cast<unsigned long long>(a.files));
+    text(canvas, cx - text_width(strlen(line_text), 2) / 2, cy + 22, line_text, 2, muted);
+
+    // Legend with bars.
+    constexpr unsigned lx = x + 420, lw = w - 420;
+    if (a.running) {
+        static const char spinner[] = "|/-\\";
+        snprintf(line_text, sizeof(line_text), "Analyzing %c  %llu folders so far", spinner[(a.files / 256) % 4],
+                 static_cast<unsigned long long>(a.folders));
+        text(canvas, lx, 236, line_text, 3, light, lw);
+    } else {
+        snprintf(line_text, sizeof(line_text), a.canceled ? "Stopped early - partial results" : "Analysis complete");
+        text(canvas, lx, 236, line_text, 3, a.canceled ? amber : green, lw);
+    }
+    std::uint64_t largest_part = 1;
+    for (unsigned c = 0; c < category_count; ++c) if (a.by_category[c] > largest_part) largest_part = a.by_category[c];
+    unsigned ly = 282;
+    for (unsigned c = 0; c < category_count; ++c) {
+        char size[24], pct[12], count[24];
+        bytes(a.by_category[c], size, sizeof(size));
+        percent_text(a.by_category[c], whole, pct, sizeof(pct));
+        snprintf(count, sizeof(count), "%u files", a.count_category[c]);
+        rounded(canvas, lx, ly + 2, 18, 18, 5, category_colors[c]);
+        text(canvas, lx + 32, ly + 2, category_name(c), 2, white);
+        text(canvas, lx + 190, ly + 2, size, 2, white);
+        text(canvas, lx + 330, ly + 2, pct, 2, soft);
+        text(canvas, lx + 410, ly + 2, count, 2, muted);
+        bar(canvas, lx + 32, ly + 26, lw - 32, 6, static_cast<double>(a.by_category[c]) / largest_part, category_colors[c]);
+        ly += 44;
+    }
+    if (a.done && unscanned) {
+        bytes(unscanned, value, sizeof(value));
+        snprintf(line_text, sizeof(line_text), "System or unreadable %s", value);
+        swatch(canvas, lx, ly + 2, system_color, line_text, muted);
+    }
+    if (a.skipped) {
+        snprintf(line_text, sizeof(line_text), "%u items could not be read", a.skipped);
+        text_right(canvas, x + w, ly + 4, line_text, 2, amber);
+    }
+
+    // Treemap of the biggest top-level items, and the largest files.
+    constexpr unsigned ty = 660, th = 296, tw = 640;
+    text(canvas, x, ty - 36, "Biggest folders", 3, white);
+    panel(canvas, x, ty, tw, th, 16, line, surface);
+    if (a.done || a.canceled) {
+        Tile tiles[top_limit];
+        const unsigned count = treemap(a.top, a.top_count > 16 ? 16 : a.top_count, x + 6, ty + 6, tw - 12, th - 12, tiles);
+        for (unsigned i = 0; i < count; ++i) {
+            const auto &tile = tiles[i];
+            const auto &bucket = a.top[tile.index];
+            const Color tint = bucket_color(bucket, tile.index);
+            rounded(canvas, tile.x + 2, tile.y + 2, tile.w - 4, tile.h - 4, 6, darker(tint));
+            canvas.rectangle(tile.x + 2, tile.y + 2, tile.w - 4, tile.h > 10 ? 4 : 1, tint);
+            if (tile.w > 70 && tile.h > 46) {
+                text(canvas, tile.x + 12, tile.y + 14, bucket.name, 2, white, tile.w - 24);
+                bytes(bucket.bytes, value, sizeof(value));
+                if (tile.h > 64) text(canvas, tile.x + 12, tile.y + 40, value, 2, soft, tile.w - 24);
+            }
+        }
+        if (!count) text(canvas, x + 24, ty + 24, "Nothing measurable here.", 2, muted);
+    } else text(canvas, x + 24, ty + 24, "The map appears when the scan finishes.", 2, muted, tw - 48);
+
+    constexpr unsigned fx = x + tw + 32, fw = w - tw - 32;
+    text(canvas, fx, ty - 36, "Largest files", 3, white);
+    panel(canvas, fx, ty, fw, th, 16, line, surface);
+    const auto top_bytes = a.largest_count ? a.largest[0].bytes : 1;
+    for (unsigned i = 0; i < a.largest_count && i < 7; ++i) {
+        const auto &file = a.largest[i];
+        const unsigned ry = ty + 16 + i * 40;
+        const char *base = strrchr(file.name, '/');
+        text(canvas, fx + 20, ry, base ? base + 1 : file.name, 2, white, fw - 160);
+        bytes(file.bytes, value, sizeof(value));
+        text_right(canvas, fx + fw - 20, ry, value, 2, soft);
+        bar(canvas, fx + 20, ry + 22, fw - 40, 5, static_cast<double>(file.bytes) / top_bytes,
+            category_colors[categorize(file.name)]);
+    }
+    if (!a.largest_count) text(canvas, fx + 20, ty + 24, "No files yet.", 2, muted);
 }
 
 // ---------------------------------------------------------------- Settings
 void draw_settings(Canvas &canvas) noexcept {
     text(canvas, 96, 150, "Settings", 7, white);
-    text(canvas, 96, 228, "Changes apply right away.", 2, muted);
-    text(canvas, 96, 256, "They reset when DriveManager", 2, muted);
-    text(canvas, 96, 284, "closes.", 2, muted);
+    text(canvas, 96, 228, "Changes apply right away", 2, muted);
+    text(canvas, 96, 256, "and are kept for next time.", 2, muted);
 
     struct Row { const char *label; const char *detail; };
     constexpr Row items[setting_count] = {
@@ -1553,20 +2011,22 @@ void draw_settings(Canvas &canvas) noexcept {
         {"Keep free space", "Blocks copies that would leave less than this free on console storage."},
         {"Sort lists by", "Applies to Home, Library and Files. Square also switches it there."},
         {"Library view", "Triangle also switches it in Library."},
-        {"Copy destination", "Copies are saved here. Nothing is installed or overwritten."},
+        {"Save activity log", "Writes installs, copies and file actions to log.txt next to your copies."},
+        {"Copy destination", "Copies, settings and the log are saved here."},
     };
     constexpr unsigned x = 560, w = 1264;
     for (unsigned i = 0; i < setting_count; ++i) {
-        const unsigned y = 140 + i * 128;
+        const unsigned y = 132 + i * 120;
         const bool on = i == setting_cursor;
         if (on) focus_ring(canvas, x, y, w, 108, 18);
         panel(canvas, x, y, w, 108, 18, on ? light : line, on ? raised : surface);
         text(canvas, x + 32, y + 26, items[i].label, 3, white);
         text(canvas, x + 32, y + 66, items[i].detail, 2, muted, w - 320);
         const unsigned right = x + w - 32;
-        if (i == 0) {
-            rounded(canvas, right - 72, y + 36, 72, 38, 19, model.verify ? blue : edge);
-            canvas.circle(model.verify ? right - 19 : right - 53, y + 55, 14, white);
+        if (i == 0 || i == 4) {
+            const bool value_on = i == 0 ? model.verify : logging;
+            rounded(canvas, right - 72, y + 36, 72, 38, 19, value_on ? blue : edge);
+            canvas.circle(value_on ? right - 19 : right - 53, y + 55, 14, white);
             continue;
         }
         char value[48];
@@ -1576,7 +2036,7 @@ void draw_settings(Canvas &canvas) noexcept {
         } else if (i == 2) snprintf(value, sizeof(value), sort_mode ? "Largest first" : "Name");
         else if (i == 3) snprintf(value, sizeof(value), grid ? "Grid" : "List");
         else snprintf(value, sizeof(value), "/download0/DriveManager");
-        if (i == 4) { text_right(canvas, right, y + 44, value, 2, soft); continue; }
+        if (i == 5) { text_right(canvas, right, y + 44, value, 2, soft); continue; }
         const auto vw = text_width(strlen(value), 3);
         text(canvas, right - vw - 34, y + 42, value, 3, white);
         if (on) {
@@ -1584,8 +2044,7 @@ void draw_settings(Canvas &canvas) noexcept {
             text(canvas, right - 15, y + 42, ">", 3, light);
         }
     }
-    text(canvas, 560, 800, "Not available in this build:", 2, muted);
-    text(canvas, 560, 828, "keeping the console awake during copies. The runtime has no power API.", 2, muted);
+    text(canvas, 560, 868, "Not available in this build: keeping the console awake during copies.", 2, muted);
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -1593,16 +2052,62 @@ void draw_dialog(Canvas &canvas) noexcept {
     constexpr unsigned x = 410, y = 300, w = 1100, h = 420;
     rounded(canvas, x - 12, y - 12, w + 24, h + 24, 32, bg);
     panel(canvas, x, y, w, h, 24, light, raised, 3);
-    if (confirm) {
-#ifdef DM_NATIVE_NTFS
-        if (usbntfs_path(pending_path)) {
-            text(canvas,x+48,y+44,"Queue package install?",5,white);
-            text(canvas,x+48,y+130,pending_name,3,soft,w-96);
-            text(canvas,x+48,y+210,"Keep the drive connected and DriveManager open during installation.",2,soft,w-96);
-            text(canvas,x+48,y+310,"Cross: add to Queue    Circle: back",3,light);
-            return;
+    auto button = [&](unsigned bx, unsigned width, Glyph glyph, const char *label, bool primary) {
+        if (primary) rounded(canvas, bx, y + h - 104, width, 68, 16, white);
+        else panel(canvas, bx, y + h - 104, width, 68, 16, edge, surface);
+        pad_glyph(canvas, bx + 40, y + h - 70, glyph, primary ? bg : white, primary ? white : surface);
+        text(canvas, bx + 74, y + h - 80, label, 3, primary ? bg : white);
+        return bx + width + 24;
+    };
+    if (menu) {
+        const auto *entry = selected_entry();
+        text(canvas, x + 48, y + 36, "Actions", 5, white);
+        if (entry) text(canvas, x + 48, y + 92, entry->name, 2, muted, w - 96);
+        for (unsigned i = 0; i < menu_count; ++i) {
+            const unsigned ry = y + 126 + i * 46;
+            if (i == menu_cursor) rounded(canvas, x + 36, ry - 8, w - 72, 42, 10, white);
+            text(canvas, x + 60, ry + 2, menu_items[i].label, 3, i == menu_cursor ? bg : soft);
         }
-#endif
+        return;
+    }
+    if (delete_confirm) {
+        const auto *entry = selected_entry();
+        text(canvas, x + 48, y + 44, "Delete for good?", 5, white);
+        if (entry) text(canvas, x + 48, y + 120, entry->name, 3, soft, w - 96);
+        text(canvas, x + 48, y + 180, entry && (entry->kind == Kind::folder || entry->kind == Kind::game_folder) ?
+             "The folder and everything inside it will be removed. This cannot be undone." :
+             "The file will be removed. This cannot be undone.", 2, amber, w - 96);
+        const unsigned next = button(x + 48, 260, Glyph::cross, "Delete", true);
+        button(next, 220, Glyph::circle, "Back", false);
+        return;
+    }
+    if (typing != Typing::none) {
+        text(canvas, x + 48, y + 36, typing == Typing::rename ? "Rename" : "New folder name", 5, white);
+        panel(canvas, x + 48, y + 108, w - 96, 76, 16, light, surface);
+        text(canvas, x + 76, y + 132, typed[0] ? typed : " ", 4, white, w - 160);
+        char strip[16];
+        for (int k = -5; k <= 5; ++k) {
+            const unsigned index = (type_cursor + name_alphabet_size + static_cast<unsigned>(k + 5) - 5) % name_alphabet_size;
+            const unsigned cx = x + 48 + static_cast<unsigned>(k + 5) * 64;
+            snprintf(strip, sizeof(strip), "%c", name_alphabet[index] == ' ' ? '_' : name_alphabet[index]);
+            if (!k) rounded(canvas, cx, y + 210, 56, 56, 12, white);
+            text(canvas, cx + 16, y + 224, strip, 4, k ? muted : bg);
+        }
+        text(canvas, x + 48, y + 290, "Left/Right letter   Up/Down jump   Cross add   Square delete", 2, muted);
+        text(canvas, x + 48, y + 324, "Options save   Circle cancel   (_ is a space)", 2, muted);
+        return;
+    }
+    if (confirm && pending_install) {
+        text(canvas, x + 48, y + 44, "Install this package?", 5, white);
+        text(canvas, x + 48, y + 112, pending_name, 3, soft, w - 96);
+        text(canvas, x + 48, y + 168, "It is added to the Queue. Start the Queue to send it to the PS5 installer.", 2, soft, w - 96);
+        text(canvas, x + 48, y + 204, "Keep the drive connected and DriveManager open while the PS5 reads it.", 2, muted, w - 96);
+        unsigned next = button(x + 48, 320, Glyph::cross, "Add to queue", true);
+        if (!ntfs_selected()) next = button(next, 300, Glyph::square, "Copy instead", false);
+        button(next, 220, Glyph::circle, "Back", false);
+        return;
+    }
+    if (confirm) {
         const bool ok = fits(pending_bytes);
         text(canvas, x + 48, y + 44, "Copy to console storage?", 5, white);
         text(canvas, x + 48, y + 112, pending_name, 3, soft, w - 96);
@@ -1647,34 +2152,48 @@ void draw(Canvas &canvas) noexcept {
     }
     draw_header(canvas);
     if (!worker_ready) text(canvas, 96, 120, "Storage worker unavailable", 2, amber);
-    static constexpr Hint home_hints[] = {face(Glyph::cross, "Copy / open"), face(Glyph::triangle, "Details"),
+    static constexpr Hint home_hints[] = {face(Glyph::cross, "Install / open"), face(Glyph::triangle, "Details"),
                                           key("Left Right", "Titles"), key("Up Down", "Drive")};
-    static constexpr Hint library_hints[] = {face(Glyph::cross, "Copy / open"), face(Glyph::triangle, "Grid / list"),
+    static constexpr Hint library_hints[] = {face(Glyph::cross, "Install / open"), face(Glyph::triangle, "Grid / list"),
                                              face(Glyph::square, "Sort"), key("Options", "Search"), face(Glyph::circle, "Up")};
-    static constexpr Hint file_hints[] = {face(Glyph::cross, "Open / copy"), key("Left Right", "Drive"),
-                                          face(Glyph::square, "Sort"), key("Options", "Search"), face(Glyph::circle, "Up")};
+    static constexpr Hint file_hints[] = {face(Glyph::cross, "Open"), face(Glyph::triangle, "Actions"),
+                                          key("Left Right", "Drive"), face(Glyph::square, "Sort"),
+                                          key("Options", "Search"), face(Glyph::circle, "Up")};
     static constexpr Hint queue_hints[] = {face(Glyph::cross, "Start"), face(Glyph::circle, "Cancel"),
                                            face(Glyph::square, "Move up"), face(Glyph::triangle, "Remove")};
-    static constexpr Hint storage_hints[] = {key("Up Down", "Drive"), face(Glyph::cross, "Open in Files")};
+    static constexpr Hint storage_hints[] = {key("Up Down", "Drive"), face(Glyph::cross, "Analyze"),
+                                             face(Glyph::circle, "Stop"), face(Glyph::square, "Open in Files")};
     static constexpr Hint settings_hints[] = {key("Up Down", "Choose"), face(Glyph::cross, "Change"), key("Left Right", "Adjust")};
     static constexpr Hint dialog_hints[] = {face(Glyph::cross, "Confirm"), face(Glyph::circle, "Back")};
-    if (confirm || search) draw_footer(canvas, dialog_hints, 2);
+    const bool dialog = confirm || search || menu || delete_confirm || typing != Typing::none;
+    if (dialog) draw_footer(canvas, dialog_hints, 2);
     else switch (page) {
     case home: draw_footer(canvas, home_hints, 4); break;
     case library: draw_footer(canvas, library_hints, 5); break;
-    case files: draw_footer(canvas, file_hints, 5); break;
+    case files: draw_footer(canvas, file_hints, 6); break;
     case queue_page: draw_footer(canvas, queue_hints, 4); break;
-    case storage_page: draw_footer(canvas, storage_hints, 2); break;
+    case storage_page: draw_footer(canvas, storage_hints, 4); break;
     default: draw_footer(canvas, settings_hints, 3); break;
     }
     draw_message(canvas);
-    if (confirm || search) draw_dialog(canvas);
+    if (dialog) draw_dialog(canvas);
     pthread_mutex_unlock(&mutex);
 }
 
 } // namespace
 
 int main() {
+    // Settings and the log live next to copies in the app's private storage.
+    mkdir(destination, 0700);
+    const auto saved = load_settings(settings_file);
+    model.verify = saved.verify;
+    reserve_index = saved.reserve_index;
+    model.reserve_bytes = reserve_options[reserve_index] * gigabyte;
+    sort_mode = saved.sort_mode;
+    grid = saved.grid;
+    logging = saved.logging;
+    log_open(logging ? log_file : nullptr);
+    log_line("DriveManager 0.2.0 started");
     request_scan();
     pthread_t thread{};
     worker_ready = pthread_create(&thread, nullptr, worker, nullptr) == 0;

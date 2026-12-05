@@ -101,6 +101,9 @@ std::uint32_t poll_controller() noexcept {
 bool controller_ready() noexcept { return true; }
 } // namespace drive
 
+// Package installs on the host only record that they were submitted.
+int submit_package(const char *, const char *) { return 0; }
+
 extern "C" {
 std::size_t sceKernelGetDirectMemorySize() { return 0x40000000; }
 int sceKernelAllocateDirectMemory(std::int64_t, std::int64_t, std::size_t, std::size_t, int,

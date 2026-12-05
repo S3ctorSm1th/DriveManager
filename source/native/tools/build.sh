@@ -152,7 +152,7 @@ fi
 bash "$root/tools/build-ntfs.sh"
 includes+=(".deps/ntfs/source/include")
 archives+=(".deps/ntfs/build/libntfs-3g/.libs/libntfs-3g.a")
-definitions+=("DM_NATIVE_NTFS=1")
+definitions+=("DM_NATIVE_NTFS=1" "DM_PACKAGE_INSTALL=1")
 objects=()
 for source in "${sources[@]}"; do
     [[ $source =~ ^src/[A-Za-z0-9_./-]+\.(c|cc|cpp)$ && -f $root/$source ]] || {

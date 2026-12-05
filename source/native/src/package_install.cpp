@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // AppInstUtil ABI from ps5-web-file-manager v1.15, src/pkg_installer.c (GPL-3.0-or-later).
-#ifdef DM_NATIVE_NTFS
+// Streams a .pkg from any readable drive (system-mounted exFAT/FAT32 or the app's NTFS
+// reader) to the system installer over a loopback HTTP server.
+#ifdef DM_PACKAGE_INSTALL
+#include "fileio.hpp"
 #include "storage.hpp"
-#include "ntfs.h"
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -89,11 +91,10 @@ void serve(int client) {
     if (index<count) source=sources[index];
     pthread_mutex_unlock(&lock);
     if (!source.path[0]) { respond(client,"404 Not Found"); return; }
-    int fd=usbntfs_open(source.path,O_RDONLY);
-    if (fd<0) { respond(client,"503 Service Unavailable"); return; }
-    struct Guard { int fd; ~Guard(){usbntfs_close(fd);} } guard{fd};
+    drive::Reader file;
+    if (!file.open(source.path)) { respond(client,"503 Service Unavailable"); return; }
     struct stat st{};
-    if (usbntfs_fstat(fd,&st) || st.st_size<=0 || st.st_size!=source.original.st_size ||
+    if (!file.stat(st) || st.st_size<=0 || st.st_size!=source.original.st_size ||
         st.st_dev!=source.original.st_dev || st.st_ino!=source.original.st_ino ||
         st.st_mtim.tv_sec!=source.original.st_mtim.tv_sec || st.st_mtim.tv_nsec!=source.original.st_mtim.tv_nsec) {
         respond(client,"409 Conflict"); return;
@@ -134,7 +135,7 @@ void serve(int client) {
     char buffer[32768];
     while (first<=last) {
         auto length=last-first+1;
-        auto got=usbntfs_pread(fd,buffer,length<sizeof(buffer)?size_t(length):sizeof(buffer),first);
+        auto got=file.read_at(buffer,length<sizeof(buffer)?size_t(length):sizeof(buffer),first);
         if (got<=0 || !send_all(client,buffer,static_cast<size_t>(got))) break;
         first+=static_cast<size_t>(got);
     }
@@ -175,8 +176,7 @@ int start_server() {
 } // namespace
 
 // Called serially by the storage worker. A successful return means submission.
-int submit_ntfs_package(const char *path,const char *title) {
-    if (!usbntfs_path(path)) return EINVAL;
+int submit_package(const char *path,const char *title) {
     if (!initialized) {
         int result=sceAppInstUtilInitialize();
         if (result) return result;
@@ -185,7 +185,7 @@ int submit_ntfs_package(const char *path,const char *title) {
     int error=start_server();
     if (error) return error;
     Source source{};
-    if (usbntfs_stat(path,&source.original)) return errno;
+    if (drive::path_stat(path,source.original)) return errno ? errno : ENOENT;
     if (!S_ISREG(source.original.st_mode) || source.original.st_size<=0) return EINVAL;
     if (strlen(path)>=sizeof(source.path)) return ENAMETOOLONG;
     strcpy(source.path,path);

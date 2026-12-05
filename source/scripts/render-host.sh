@@ -41,6 +41,17 @@ def sparse(name, size):
 sparse("Ochre Signal.pkg", 22_400_000_000)
 sparse("Harbor Lights.pkg", 1_500_000_000)
 (usb / "Readme.txt").write_text("Fixture drive for host rendering.\n" * 120)
+import os, shutil
+if os.environ.get("SAMPLE_PKG"):
+    shutil.copyfile(os.environ["SAMPLE_PKG"], usb / "DriveManager.pkg")
+movies = usb / "Movies"
+movies.mkdir()
+for name, size in (("Trip.mkv", 4_200_000_000), ("Clip.mp4", 900_000_000)):
+    with open(movies / name, "wb") as handle:
+        handle.truncate(size)
+(usb / "Screenshots").mkdir()
+for i in range(6):
+    (usb / "Screenshots" / f"shot{i}.png").write_bytes(b"x" * 300_000)
 PY
 
 # SANITIZE=1 builds with AddressSanitizer and UBSan (uses the default c++ toolchain).
@@ -49,12 +60,14 @@ if [[ ${SANITIZE:-0} == 1 ]]; then
   cxx=c++ cc=cc san=(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
 fi
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-function "${san[@]}" -I "$root/native/src" \
-  -DDM_VOLUME_ROOT="\"$fixture\"" -DDM_EXACT_USB_MOUNT=0 -Dmain=dm_app_main \
+  -DDM_VOLUME_ROOT="\"$fixture\"" -DDM_EXACT_USB_MOUNT=0 -DDM_PACKAGE_INSTALL=1 -Dmain=dm_app_main \
   -c "$root/native/src/main.cpp" -o "$build/main.o"
 "$cc" -std=c11 -O2 "${san[@]}" -c "$root/native/src/cJSON.c" -o "$build/cJSON.o"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Werror -Wno-unused-function "${san[@]}" -I "$root/native/src" \
   "$root/tests/render_host.cpp" "$root/native/src/demo_renderer.cpp" \
-  "$root/native/src/storage.cpp" "$root/native/src/artwork.cpp" \
+  "$root/native/src/storage.cpp" "$root/native/src/artwork.cpp" "$root/native/src/analyzer.cpp" \
+  "$root/native/src/fileio.cpp" "$root/native/src/fileops.cpp" "$root/native/src/package_info.cpp" \
+  "$root/native/src/prefs.cpp" \
   "$build/main.o" "$build/cJSON.o" -lpthread -o "$build/render-host"
 (cd "$build" && ./render-host "$script" "$out")
 python3 -I - "$out" <<'PY'

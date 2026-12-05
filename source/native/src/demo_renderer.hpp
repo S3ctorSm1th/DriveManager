@@ -55,6 +55,9 @@ class Canvas final
     void triangle(unsigned center_x, unsigned top, unsigned half_width, unsigned height,
                   Color color) noexcept;
     void text(unsigned x, unsigned y, std::string_view value, unsigned scale, Color color) noexcept;
+    // Ring segment between radii, from start to end as fractions of a turn clockwise from 12 o'clock.
+    void ring(unsigned center_x, unsigned center_y, unsigned outer, unsigned inner, float start,
+              float end, Color color) noexcept;
 
   private:
     explicit Canvas(std::uint32_t *pixels) noexcept : pixels_{pixels}

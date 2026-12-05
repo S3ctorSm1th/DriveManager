@@ -10,9 +10,12 @@
 | Multi-drive browsing | Exposed USB mount paths, application resources and private data | Fixture folder navigation tested. |
 | Directory search, sort and large entries | Prefix-independent substring search, name/size sort, bounded directory listing | Search, sort, navigation, 64-bit sizes and bounded listing verified across the host and preview suites. |
 | File copy | App-private destination, real bytes, no overwrite, cancellation, session queue | Linux copy tests. The desktop sequence is a sample visualization. |
-| Rename and drive eject | Unavailable | Original drives are read-only in the application. No raw device or eject API used. |
+| Rename, delete, new folder | Files → Triangle on writable drives | Host tests cover rename, recursive delete without following links, and new folder. Drive eject unavailable. |
+| Disk space analyzer | Storage: per-drive usage rings, type breakdown ring, biggest-folder map, largest files | Host tests cover totals, categories, ranking and cancel. |
+| Package details | Title, ID, version, firmware, content ID and icon read from PS5 and PS4 packages | Host tests with synthetic PS5 and PS4 packages; checked against the real 0.1.1 package. |
+| Persistent settings and log | `settings.txt` and `log.txt` in `/download0/DriveManager` | Host tests cover save, load, bad values and log append. |
 | Folder game metadata | `param.json` with localized title, title ID, content version and required firmware field | Valid and malformed metadata tested. No SFO or proprietary embedded data parser. |
-| PKG file discovery | Filename candidates with file size | Suffix discovery only. No package validation or installation eligibility inference. |
+| PKG install | Streams .pkg files from NTFS, exFAT and FAT32 drives to the system installer; batch install per folder | Loopback stream tested on the host. Installation on hardware pending. |
 | Local cover art and backgrounds | PNG with bounded decode, current selection cached in memory | Local PNG loading, offline artwork and fallback. PS5 DDS/embedded extraction pending. |
 | Grid and list Game Library | Yes | Both views tested in Chromium. |
 | Multi-selection | Individual native files can be queued | Sample batch selection and queueing tested. Native batch selection pending. |

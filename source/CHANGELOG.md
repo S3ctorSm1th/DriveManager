@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 · features, part 1
+
+- **Install from any drive.** `.pkg` files on exFAT and FAT32 USB drives install through the same loopback stream as NTFS drives. The install dialog can copy the package instead (Square).
+- **Package details before installing.** Home, Library and Files read the package's own `param.json` (PS5) or `param.sfo` (PS4): title, title ID, version, required firmware, content ID and icon.
+- **Batch install.** Files → Triangle → "Install all N packages here" queues every package in the folder.
+- **File actions.** Files → Triangle: rename, delete (with confirmation) and new folder on writable drives. NTFS and the app's own files stay read-only.
+- **Disk space analyzer.** Storage shows a usage ring for every drive. Cross analyzes the selected drive: a ring chart by type (games, packages, video, images, audio, archives, other, system), a block map of the biggest folders and the ten largest files. Circle stops a scan; the app stays usable meanwhile.
+- **Settings are kept** in `/download0/DriveManager/settings.txt`.
+- **Activity log** in `/download0/DriveManager/log.txt` (installs, copies, file actions, scans). It can be turned off in Settings.
+
 ## 0.1.2 · package build
 
 - Added `scripts/build-pkg.sh`, which packs the built title folder into an installable `.pkg` with MkPFS.CSharp and checks the package metadata first.
