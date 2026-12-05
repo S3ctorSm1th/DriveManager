@@ -31,7 +31,7 @@ int remove_tree(int parent, const char *name, unsigned depth) noexcept {
     int result = 0;
     while (const dirent *item = readdir(dir)) {
         if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
-        result = remove_tree(dirfd(dir), item->d_name, depth + 1);
+        result = remove_tree(fd, item->d_name, depth + 1); // fdopendir keeps fd as the listing's descriptor.
         if (result) break;
         rewinddir(dir); // The listing changed; start over until the folder is empty.
     }

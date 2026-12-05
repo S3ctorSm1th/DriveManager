@@ -9,6 +9,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -89,7 +90,20 @@ std::string sfo() {
 }
 } // namespace
 
+static void check_utc() {
+    for (long long t : {0LL, 951782400LL, 1709164800LL, 1764930000LL, 4102444799LL, -86400LL}) {
+        const time_t value = static_cast<time_t>(t);
+        struct tm expected{};
+        gmtime_r(&value, &expected);
+        const auto got = drive::utc_time(t);
+        assert(got.year == expected.tm_year + 1900 && got.month == expected.tm_mon + 1 && got.day == expected.tm_mday);
+        assert(got.hour == expected.tm_hour && got.minute == expected.tm_min && got.second == expected.tm_sec);
+    }
+    std::puts("PASS UTC calendar conversion");
+}
+
 int main() {
+    check_utc();
     Fixture fx;
 
     // Settings round-trip, defaults for missing and malformed values.

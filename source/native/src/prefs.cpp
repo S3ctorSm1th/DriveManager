@@ -95,13 +95,28 @@ void log_open(const char *path) noexcept {
     pthread_mutex_unlock(&log_lock);
 }
 
+// Days-to-civil conversion from Howard Hinnant's date algorithms (public domain).
+UtcTime utc_time(long long seconds) noexcept {
+    long long days = seconds / 86400, rest = seconds % 86400;
+    if (rest < 0) { rest += 86400; --days; }
+    days += 719468;
+    const long long era = (days >= 0 ? days : days - 146096) / 146097;
+    const long long doe = days - era * 146097;
+    const long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const long long mp = (5 * doy + 2) / 153;
+    const int day = static_cast<int>(doy - (153 * mp + 2) / 5 + 1);
+    const int month = static_cast<int>(mp < 10 ? mp + 3 : mp - 9);
+    const int year = static_cast<int>(yoe + era * 400 + (month <= 2));
+    return {year, month, day, static_cast<int>(rest / 3600), static_cast<int>(rest / 60 % 60), static_cast<int>(rest % 60)};
+}
+
 void log_line(const char *format, ...) noexcept {
     char line[640];
     const auto stamp = time(nullptr);
-    struct tm parts{};
-    std::size_t used = 0;
-    if (gmtime_r(&stamp, &parts))
-        used = strftime(line, sizeof(line), "%Y-%m-%d %H:%M:%S UTC  ", &parts);
+    const auto t = utc_time(static_cast<long long>(stamp));
+    std::size_t used = static_cast<std::size_t>(snprintf(line, sizeof(line), "%04d-%02d-%02d %02d:%02d:%02d UTC  ",
+                                                         t.year, t.month, t.day, t.hour, t.minute, t.second));
     va_list args;
     va_start(args, format);
     const int n = vsnprintf(line + used, sizeof(line) - used - 1, format, args);

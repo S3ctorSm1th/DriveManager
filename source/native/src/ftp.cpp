@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ftp.hpp"
 #include "fileio.hpp"
+#include "prefs.hpp"
 #include <arpa/inet.h>
 #include <atomic>
 #include <cerrno>
@@ -137,12 +138,9 @@ void list_line(char *line, std::size_t size, const char *name, const struct stat
     for (int i = 0; i < 9; ++i)
         if (st.st_mode & (0400 >> i)) mode[i + 1] = flags[i];
     char when[16] = "Jan  1  1970";
-    const time_t t = st.st_mtim.tv_sec;
-    struct tm parts{};
-    if (gmtime_r(&t, &parts)) {
-        static const char *months[] = {"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
-        snprintf(when, sizeof(when), "%s %2d %5d", months[parts.tm_mon % 12], parts.tm_mday, parts.tm_year + 1900);
-    }
+    const auto t = utc_time(static_cast<long long>(st.st_mtim.tv_sec));
+    static const char *months[] = {"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
+    snprintf(when, sizeof(when), "%s %2d %5d", months[(t.month + 11) % 12], t.day % 100, t.year % 100000);
     snprintf(line, size, "%s 1 ps5 ps5 %13llu %s %s\r\n", mode,
              static_cast<unsigned long long>(st.st_size), when, name);
 }
@@ -338,13 +336,10 @@ void handle(Session &s, char *line) noexcept {
         else reply(s, "213 %llu", static_cast<unsigned long long>(st.st_size));
     } else if (!strcmp(cmd, "MDTM")) {
         if (!target(s, arg, real)) return;
-        struct tm parts{};
         if (path_stat(real, st)) reply(s, "550 Not found");
         else {
-            const time_t when = st.st_mtim.tv_sec;
-            gmtime_r(&when, &parts);
-            reply(s, "213 %04d%02d%02d%02d%02d%02d", parts.tm_year + 1900, parts.tm_mon + 1, parts.tm_mday,
-                  parts.tm_hour, parts.tm_min, parts.tm_sec);
+            const auto t = utc_time(static_cast<long long>(st.st_mtim.tv_sec));
+            reply(s, "213 %04d%02d%02d%02d%02d%02d", t.year, t.month, t.day, t.hour, t.minute, t.second);
         }
     } else if (!strcmp(cmd, "MKD") || !strcmp(cmd, "XMKD")) {
         if (!target(s, arg, real, &virt)) return;
