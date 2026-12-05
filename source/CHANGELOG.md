@@ -8,9 +8,9 @@
   - `scripts/check-imports.py` now also fails the build if `libkernel_sys` or `libSceAppInstUtil` become start-up requirements again.
 - `param.json`: `sdkVersion` and `requiredSystemSoftwareVersion` are 0, as in the validated example. Version 01.002.002.
 
-## 0.2.1 · starts on the console
+## 0.2.1 · missing C library functions
 
-- **Fixed: the app installed but would not start** (as a `.pkg` or through ShadowMountPlus). The app called C library functions that the bundled `sce_module/libc.prx` does not provide: `opendir`/`readdir`/`closedir`, `strcasestr`, `random`/`srandom`, `gmtime_r`, `inet_pton`/`inet_ntop` and the `stdout`/`stderr` streams. The console refuses to start a title with an import it cannot resolve. These are now built into `eboot.bin` (`native/src/ps5_runtime.c`) or replaced.
+- **Start-up fix, part 1.** The app called C library functions that the bundled `sce_module/libc.prx` does not provide: `opendir`/`readdir`/`closedir`, `strcasestr`, `random`/`srandom`, `gmtime_r`, `inet_pton`/`inet_ntop` and the `stdout`/`stderr` streams. The console refuses to start a title with an import it cannot resolve. These are now built into `eboot.bin` (`native/src/ps5_runtime.c`) or replaced.
 - **Build check.** `scripts/check-imports.py` runs after every native build and fails it if `eboot.bin` imports a libc function the bundled runtime does not export, so this cannot slip back in.
 - Version 01.002.001.
 
